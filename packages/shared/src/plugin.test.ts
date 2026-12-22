@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { type ExternalEditorDescriptor } from "@t3tools/contracts";
+import { type ExternalEditorDescriptor, type PluginCommandContribution } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -21,7 +21,11 @@ import {
   PLUGIN_STORAGE_MAX_VALUE_BYTES,
   requiredPermissionForPluginBridgeMethod,
 } from "./pluginBridge.ts";
-import { manifestToPluginDescriptor, parsePluginManifestJson } from "./pluginManifest.ts";
+import {
+  buildPluginCommandArgv,
+  manifestToPluginDescriptor,
+  parsePluginManifestJson,
+} from "./pluginManifest.ts";
 import {
   buildPluginRelayHtml,
   injectPluginCsp,
@@ -73,6 +77,14 @@ describe("plugin manifest parser", () => {
             icon: "./assets/panel.svg",
           },
         ],
+        commands: [
+          {
+            id: "doctor",
+            label: "Doctor",
+            command: "openspec",
+            baseArgs: ["doctor", "--json"],
+          },
+        ],
       }),
       { expectedPluginId: "rscode-tools", filePath: "/plugins/rscode-tools/plugin.json" },
     );
@@ -109,6 +121,131 @@ describe("plugin manifest parser", () => {
         iconRelativePath: "assets/panel.svg",
       },
     ]);
+    expect(descriptor.commands).toEqual([
+      {
+        pluginId: "rscode-tools",
+        id: "doctor",
+        label: "Doctor",
+        command: "openspec",
+        baseArgs: ["doctor", "--json"],
+        timeoutMs: 30_000,
+      },
+    ]);
+  });
+
+  it("builds argv for declared commands and rejects adversarial arg-smuggling inputs", () => {
+    const initCmd: PluginCommandContribution = {
+      id: "init",
+      label: "Init",
+      command: "openspec",
+      baseArgs: ["init", "--no-animation"],
+      timeoutMs: 30_000,
+      params: [
+        { name: "tools", kind: "flag", flag: "--tools", valueKind: "stringList", format: "slug" },
+        { name: "noCopilotCloud", kind: "flag", flag: "--no-copilot-cloud", valueKind: "boolean" },
+      ],
+    };
+    expect(
+      buildPluginCommandArgv(initCmd, {
+        tools: ["claude", "codex"],
+        noCopilotCloud: true,
+      }),
+    ).toEqual({
+      ok: true,
+      argv: ["init", "--no-animation", "--tools", "claude,codex", "--no-copilot-cloud"],
+    });
+    expect(buildPluginCommandArgv(initCmd, { tools: [], noCopilotCloud: false })).toEqual({
+      ok: true,
+      argv: ["init", "--no-animation"],
+    });
+
+    const statusCmd: PluginCommandContribution = {
+      id: "status",
+      label: "Status",
+      command: "openspec",
+      baseArgs: ["status", "--json"],
+      timeoutMs: 30_000,
+      params: [
+        { name: "change", kind: "flag", flag: "--change", valueKind: "string", format: "slug" },
+      ],
+    };
+    expect(buildPluginCommandArgv(statusCmd, { change: "plugin-workspace" })).toEqual({
+      ok: true,
+      argv: ["status", "--json", "--change", "plugin-workspace"],
+    });
+
+    const validateCmd: PluginCommandContribution = {
+      id: "validate",
+      label: "Validate",
+      command: "openspec",
+      baseArgs: ["validate", "--json", "--no-interactive"],
+      timeoutMs: 30_000,
+      params: [
+        { name: "all", kind: "flag", flag: "--all", valueKind: "boolean" },
+        { name: "strict", kind: "flag", flag: "--strict", valueKind: "boolean" },
+        {
+          name: "report",
+          kind: "flag",
+          flag: "--report",
+          valueKind: "enum",
+          values: ["findings", "summary"],
+          equalsStyle: true,
+        },
+        { name: "target", kind: "positional", format: "slug" },
+      ],
+    };
+    expect(
+      buildPluginCommandArgv(validateCmd, {
+        all: false,
+        strict: true,
+        report: "findings",
+        target: "add-auth",
+      }),
+    ).toEqual({
+      ok: true,
+      argv: ["validate", "--json", "--no-interactive", "--strict", "--report=findings", "add-auth"],
+    });
+
+    const archiveCmd: PluginCommandContribution = {
+      id: "archive",
+      label: "Archive",
+      command: "openspec",
+      baseArgs: ["archive", "-y", "--json"],
+      timeoutMs: 30_000,
+      params: [{ name: "change", kind: "positional", required: true, format: "slug" }],
+    };
+    expect(buildPluginCommandArgv(archiveCmd, { change: "add-auth" })).toEqual({
+      ok: true,
+      argv: ["archive", "-y", "--json", "add-auth"],
+    });
+
+    // Adversarial inputs
+    expect(buildPluginCommandArgv(archiveCmd, {}).ok).toBe(false);
+    expect(buildPluginCommandArgv(archiveCmd, { change: "--force" }).ok).toBe(false);
+    expect(buildPluginCommandArgv(archiveCmd, { change: "ok", extra: "bad" }).ok).toBe(false);
+    expect(buildPluginCommandArgv(archiveCmd, { change: "bad\0slug" }).ok).toBe(false);
+    expect(buildPluginCommandArgv(archiveCmd, { change: "bad\nslug" }).ok).toBe(false);
+    expect(buildPluginCommandArgv(archiveCmd, { change: "bad\rslug" }).ok).toBe(false);
+    expect(buildPluginCommandArgv(archiveCmd, { change: "Bad_Slug!" }).ok).toBe(false);
+    expect(buildPluginCommandArgv(archiveCmd, { change: "a".repeat(257) }).ok).toBe(false);
+    expect(buildPluginCommandArgv(validateCmd, { report: "xml" }).ok).toBe(false);
+    expect(buildPluginCommandArgv(initCmd, { tools: ["claude,codex"] }).ok).toBe(false);
+    expect(buildPluginCommandArgv(initCmd, { tools: ["ok", "bad\nid"] }).ok).toBe(false);
+
+    // Explicit positional values allowlist may permit a dash-prefixed token
+    const dashEnumCmd: PluginCommandContribution = {
+      id: "read-stdin-marker",
+      label: "Marker",
+      command: "openspec",
+      baseArgs: ["show"],
+      timeoutMs: 30_000,
+      params: [{ name: "target", kind: "positional", values: ["-"] }],
+    };
+    expect(buildPluginCommandArgv(dashEnumCmd, { target: "-" })).toEqual({
+      ok: true,
+      argv: ["show", "-"],
+    });
+    expect(buildPluginCommandArgv(dashEnumCmd, { target: "--exec" }).ok).toBe(false);
   });
 
   it("reports diagnostics for size limits, bad JSON, directory mismatches, and schema errors", () => {
@@ -245,6 +382,85 @@ describe("plugin postMessage bridge", () => {
         kind: "notification",
         event: "themeChanged",
         payload: { theme: "dark" },
+      })._tag,
+    ).toBe("Success");
+
+    expect(requiredPermissionForPluginBridgeMethod("listProjects")).toBe("context:read");
+    expect(requiredPermissionForPluginBridgeMethod("workspaceListEntries")).toBe("workspace:read");
+    expect(requiredPermissionForPluginBridgeMethod("workspaceReadFile")).toBe("workspace:read");
+    expect(requiredPermissionForPluginBridgeMethod("workspaceWriteFile")).toBe("workspace:write");
+    expect(requiredPermissionForPluginBridgeMethod("runCommand")).toBe("commands:run");
+
+    expect(
+      decodePluginBridgeRequest({
+        channel: PLUGIN_BRIDGE_CHANNEL,
+        version: PLUGIN_BRIDGE_VERSION,
+        kind: "request",
+        id: "req-lp",
+        method: "listProjects",
+      })?.method,
+    ).toBe("listProjects");
+
+    const listEntriesReq = decodePluginBridgeRequest({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "req-wle",
+      method: "workspaceListEntries",
+    });
+    expect(listEntriesReq?.method).toBe("workspaceListEntries");
+    expect(listEntriesReq?.params).toEqual({});
+
+    expect(
+      decodePluginBridgeRequest({
+        channel: PLUGIN_BRIDGE_CHANNEL,
+        version: PLUGIN_BRIDGE_VERSION,
+        kind: "request",
+        id: "req-wrf",
+        method: "workspaceReadFile",
+        params: { relativePath: "openspec/config.yaml", allowMissing: true },
+      })?.method,
+    ).toBe("workspaceReadFile");
+
+    expect(
+      decodePluginBridgeRequest({
+        channel: PLUGIN_BRIDGE_CHANNEL,
+        version: PLUGIN_BRIDGE_VERSION,
+        kind: "request",
+        id: "req-wwf",
+        method: "workspaceWriteFile",
+        params: {
+          cwd: "/repo",
+          relativePath: "openspec/changes/x/tasks.md",
+          contents: "- [x] Done\n",
+          ifRevisions: ["rev-1"],
+        },
+      })?.method,
+    ).toBe("workspaceWriteFile");
+
+    expect(
+      decodePluginBridgeRequest({
+        channel: PLUGIN_BRIDGE_CHANNEL,
+        version: PLUGIN_BRIDGE_VERSION,
+        kind: "request",
+        id: "req-rc",
+        method: "runCommand",
+        params: {
+          commandId: "validate",
+          cwd: "/repo",
+          params: { strict: true, target: "add-auth" },
+        },
+      })?.method,
+    ).toBe("runCommand");
+
+    expect(
+      decodePluginBridgeResponseExit({
+        channel: PLUGIN_BRIDGE_CHANNEL,
+        version: PLUGIN_BRIDGE_VERSION,
+        kind: "response",
+        id: "req-wwf",
+        ok: false,
+        error: { code: "CONFLICT", message: "File changed on disk." },
       })._tag,
     ).toBe("Success");
   });

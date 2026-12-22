@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  PluginCommandId,
   PluginId,
   PluginPanelId,
   PluginRelativeHtmlPath,
@@ -22,7 +23,7 @@ const SAMPLE_PLUGINS: ReadonlyArray<PluginDescriptor> = [
     version: "1.0.0",
     description: "Open workspaces and files in RSCode",
     enabled: true,
-    permissions: ["notifications"],
+    permissions: ["notifications", "workspace:read", "workspace:write", "commands:run"],
     editors: [
       {
         pluginId: PluginId.make("rscode"),
@@ -40,6 +41,16 @@ const SAMPLE_PLUGINS: ReadonlyArray<PluginDescriptor> = [
         title: "Notes",
         location: "sidebar",
         entry: PluginRelativeHtmlPath.make("ui/index.html"),
+      },
+    ],
+    commands: [
+      {
+        pluginId: PluginId.make("rscode"),
+        id: PluginCommandId.make("status"),
+        label: "Status",
+        command: "rscode-cli",
+        baseArgs: ["status", "--json"],
+        timeoutMs: 30_000,
       },
     ],
   },
@@ -75,6 +86,12 @@ it("renders plugins, diagnostics, and gates toggle by settings:write", async () 
 
   await expect.element(page.getByText("/home/dev/.t3/userdata/plugins")).toBeVisible();
   await expect.element(page.getByText("RSCode").first()).toBeVisible();
+  await expect.element(page.getByText("Command: Status (rscode-cli)")).toBeVisible();
+  await expect
+    .element(
+      page.getByText("Permissions: notifications, workspace:read, workspace:write, commands:run"),
+    )
+    .toBeVisible();
   await expect.element(page.getByText("Invalid manifest JSON")).toBeVisible();
 
   const toggle = page.getByRole("switch", { name: "Enable RSCode" });

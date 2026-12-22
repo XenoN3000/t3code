@@ -161,6 +161,13 @@ export function PluginsSettingsView({
                           </T>
                         </Badge>
                       ))}
+                      {plugin.commands.map((command) => (
+                        <Badge key={`command:${command.id}`} variant="outline">
+                          <T>
+                            Command: <Var>{command.label}</Var> (<Var>{command.command}</Var>)
+                          </T>
+                        </Badge>
+                      ))}
                       {plugin.permissions.length > 0 ? (
                         <Badge variant="outline">
                           <T>

@@ -16,6 +16,7 @@ import {
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
+  AuthTerminalOperateScope,
   AuthSessionId,
   CALM_HOST_PRESSURE,
   CheckpointId,
@@ -30,6 +31,9 @@ import {
   EventId,
   GitManagerError,
   MessageId,
+  PluginCommandId,
+  PluginId,
+  type PluginRunCommandInput,
   ProjectId,
   ThreadId,
   TurnItemId,
@@ -107,6 +111,7 @@ import {
   initialThreadStreamState,
 } from "../../../packages/client-runtime/src/state/threadStream.ts";
 import * as EnvironmentPlugins from "./environmentPlugins.ts";
+import * as PluginCommandRunner from "./plugins/PluginCommandRunner.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -3075,6 +3080,117 @@ it.effect(
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "pluginsRunCommand requires terminal operate scope and delegates to PluginCommandRunner",
+  () =>
+    Effect.gen(function* () {
+      assert.equal(
+        RpcAuthorization.RPC_REQUIRED_SCOPES[WS_METHODS.pluginsRunCommand],
+        AuthTerminalOperateScope,
+      );
+
+      const seenInputs: Array<PluginRunCommandInput> = [];
+      const runnerLayer = Layer.succeed(
+        PluginCommandRunner.PluginCommandRunner,
+        PluginCommandRunner.PluginCommandRunner.of({
+          run: (input) => {
+            seenInputs.push(input);
+            return Effect.succeed({
+              exitCode: 0,
+              stdout: "ok",
+              stderr: "",
+              truncated: false,
+              timedOut: false,
+            });
+          },
+        }),
+      );
+
+      const allowedReplies = yield* Queue.unbounded<unknown>();
+      const allowedServer = yield* RpcServer.makeNoSerialization(
+        pickWsRpcs([WS_METHODS.pluginsRunCommand]),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" ? Queue.offer(allowedReplies, response) : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          Ws.layerPluginsWsRpc.pipe(
+            Layer.provide(runnerLayer),
+            Layer.merge(RpcAuthorization.layer([AuthTerminalOperateScope])),
+          ),
+        ),
+      );
+
+      yield* allowedServer.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("run-plugin-cmd"),
+        tag: WS_METHODS.pluginsRunCommand,
+        payload: {
+          pluginId: PluginId.make("spec-cli"),
+          commandId: PluginCommandId.make("validate"),
+          cwd: "/tmp/project",
+          params: { strict: true },
+        },
+        headers: Headers.empty,
+      });
+      const allowedExit = yield* Queue.take(allowedReplies);
+      assert.deepEqual(
+        (allowedExit as { readonly exit?: { readonly value?: unknown } }).exit?.value,
+        {
+          exitCode: 0,
+          stdout: "ok",
+          stderr: "",
+          truncated: false,
+          timedOut: false,
+        },
+      );
+      assert.deepEqual(seenInputs, [
+        {
+          pluginId: "spec-cli",
+          commandId: "validate",
+          cwd: "/tmp/project",
+          params: { strict: true },
+        },
+      ]);
+
+      const deniedReplies = yield* Queue.unbounded<unknown>();
+      const deniedServer = yield* RpcServer.makeNoSerialization(
+        pickWsRpcs([WS_METHODS.pluginsRunCommand]),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" ? Queue.offer(deniedReplies, response) : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          Ws.layerPluginsWsRpc.pipe(
+            Layer.provide(runnerLayer),
+            Layer.merge(RpcAuthorization.layer([AuthSettingsWriteScope])),
+          ),
+        ),
+      );
+
+      yield* deniedServer.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("run-plugin-cmd-denied"),
+        tag: WS_METHODS.pluginsRunCommand,
+        payload: {
+          pluginId: PluginId.make("spec-cli"),
+          commandId: PluginCommandId.make("validate"),
+          cwd: "/tmp/project",
+        },
+        headers: Headers.empty,
+      });
+      const deniedExit = yield* Queue.take(deniedReplies);
+      assert.equal(
+        (deniedExit as { readonly exit?: { readonly _tag?: string } }).exit?._tag,
+        "Failure",
+      );
+    }),
 );
 
 it.effect("a git action that fails partway still refreshes the repository status", () =>

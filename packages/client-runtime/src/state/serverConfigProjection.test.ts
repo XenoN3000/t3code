@@ -539,6 +539,7 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
             },
           ],
           panels: [],
+          commands: [],
         },
       ],
       pluginEditors: [

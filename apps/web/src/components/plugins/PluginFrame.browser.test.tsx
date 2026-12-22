@@ -1,3 +1,4 @@
+import { PluginBridgeHostError } from "@t3tools/client-runtime/plugins/host";
 import {
   EnvironmentId,
   PluginId,
@@ -7,6 +8,7 @@ import {
   type PluginDescriptor,
   type PluginPanelDescriptor,
 } from "@t3tools/contracts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { MCP_APP_COLOR_SCHEME_PARAM } from "@t3tools/shared/mcpApp";
 import {
   PLUGIN_BRIDGE_CHANNEL,
@@ -42,6 +44,7 @@ const makePlugin = (permissions: PluginDescriptor["permissions"]): PluginDescrip
   permissions,
   editors: [],
   panels: [makePanel()],
+  commands: [],
 });
 
 const htmlAssetUrl = (html: string) => `data:text/html,${encodeURIComponent(html)}`;
@@ -302,5 +305,176 @@ describe("PluginFrame & PluginPage guards", () => {
     expect(resolvePluginPromptTargetThreadId(undefined, null)).toBeNull();
     expect(resolvePluginPromptTargetThreadId("   ", null)).toBeNull();
     expect(resolvePluginPromptTargetThreadId("thread-2", null)).toBe(ThreadId.make("thread-2"));
+  });
+
+  it("handles listProjects, workspaceReadFile revision, workspaceWriteFile CONFLICT, runCommand, and missing-scope refusals", async () => {
+    const html = `<!doctype html><html><body><script>
+      window.addEventListener("message", (event) => {
+        if (event.data && event.data.kind === "response") {
+          parent.postMessage({ __testWorkspaceRelay: event.data }, "*");
+        }
+      });
+      const send = (id, method, params) => {
+        parent.postMessage({
+          channel: ${JSON.stringify(PLUGIN_BRIDGE_CHANNEL)},
+          version: ${JSON.stringify(PLUGIN_BRIDGE_VERSION)},
+          kind: "request",
+          id,
+          method,
+          ...(params === undefined ? {} : { params }),
+        }, "*");
+      };
+      send("projects", "listProjects");
+      send("read", "workspaceReadFile", { relativePath: "README.md" });
+      send("write-conflict", "workspaceWriteFile", {
+        relativePath: "README.md",
+        contents: "updated",
+        ifRevisions: ["stale-rev"],
+      });
+      send("cmd", "runCommand", { commandId: "status" });
+    </script></body></html>`;
+
+    const responses = new Map<string, PluginBridgeResponseEnvelope>();
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.__testWorkspaceRelay?.kind === "response") {
+        const response = event.data.__testWorkspaceRelay as PluginBridgeResponseEnvelope;
+        responses.set(response.id, response);
+      }
+    };
+    window.addEventListener("message", onMessage);
+
+    try {
+      await using _screen = await render(
+        <PluginSandboxFrame
+          plugin={makePlugin(["context:read", "workspace:read", "workspace:write", "commands:run"])}
+          panel={makePanel()}
+          assetUrl={htmlAssetUrl(html)}
+          themeSnapshot={{ theme: "dark", cssVariables: {} }}
+          hostContext={{ environmentId: ENV_ID, projectCwd: "/repo", theme: "dark" }}
+          listProjects={() => [{ projectId: "proj-1", name: "Repo", cwd: "/repo" }]}
+          canReadFilesystem={() => true}
+          canWriteFilesystem={() => true}
+          canOperateTerminal={() => true}
+          workspaceReadFile={async () => ({
+            relativePath: "README.md",
+            exists: true,
+            contents: "hello",
+            truncated: false,
+            revision: fileContentRevision("hello"),
+          })}
+          workspaceWriteFile={async () => {
+            throw new PluginBridgeHostError("CONFLICT", "File changed on disk.");
+          }}
+          runCommand={async () => ({
+            exitCode: 0,
+            stdout: '{"ok":true}',
+            stderr: "",
+            truncated: false,
+            timedOut: false,
+          })}
+        />,
+      );
+
+      await expect
+        .poll(() => ["projects", "read", "write-conflict", "cmd"].every((id) => responses.has(id)))
+        .toBe(true);
+
+      expect(responses.get("projects")).toMatchObject({
+        ok: true,
+        result: { projects: [{ projectId: "proj-1", name: "Repo", cwd: "/repo" }] },
+      });
+      expect(responses.get("read")).toMatchObject({
+        ok: true,
+        result: {
+          relativePath: "README.md",
+          contents: "hello",
+          revision: fileContentRevision("hello"),
+        },
+      });
+      expect(responses.get("write-conflict")).toMatchObject({
+        ok: false,
+        error: { code: "CONFLICT", message: "File changed on disk." },
+      });
+      expect(responses.get("cmd")).toMatchObject({
+        ok: true,
+        result: { exitCode: 0, stdout: '{"ok":true}' },
+      });
+    } finally {
+      window.removeEventListener("message", onMessage);
+    }
+  });
+
+  it("refuses workspace and command bridge calls when environment scopes are missing", async () => {
+    const html = `<!doctype html><html><body><script>
+      window.addEventListener("message", (event) => {
+        if (event.data && event.data.kind === "response") {
+          parent.postMessage({ __testScopeRelay: event.data }, "*");
+        }
+      });
+      const send = (id, method, params) => {
+        parent.postMessage({
+          channel: ${JSON.stringify(PLUGIN_BRIDGE_CHANNEL)},
+          version: ${JSON.stringify(PLUGIN_BRIDGE_VERSION)},
+          kind: "request",
+          id,
+          method,
+          ...(params === undefined ? {} : { params }),
+        }, "*");
+      };
+      send("read", "workspaceReadFile", { relativePath: "README.md" });
+      send("write", "workspaceWriteFile", { relativePath: "README.md", contents: "x" });
+      send("cmd", "runCommand", { commandId: "status" });
+    </script></body></html>`;
+
+    const responses = new Map<string, PluginBridgeResponseEnvelope>();
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.__testScopeRelay?.kind === "response") {
+        const response = event.data.__testScopeRelay as PluginBridgeResponseEnvelope;
+        responses.set(response.id, response);
+      }
+    };
+    window.addEventListener("message", onMessage);
+
+    const workspaceReadFile = vi.fn();
+    const workspaceWriteFile = vi.fn();
+    const runCommand = vi.fn();
+
+    try {
+      await using _screen = await render(
+        <PluginSandboxFrame
+          plugin={makePlugin(["workspace:read", "workspace:write", "commands:run"])}
+          panel={makePanel()}
+          assetUrl={htmlAssetUrl(html)}
+          themeSnapshot={{ theme: "dark", cssVariables: {} }}
+          hostContext={{ environmentId: ENV_ID, projectCwd: "/repo", theme: "dark" }}
+          canReadFilesystem={() => false}
+          canWriteFilesystem={() => false}
+          canOperateTerminal={() => false}
+          workspaceReadFile={workspaceReadFile}
+          workspaceWriteFile={workspaceWriteFile}
+          runCommand={runCommand}
+        />,
+      );
+
+      await expect.poll(() => ["read", "write", "cmd"].every((id) => responses.has(id))).toBe(true);
+
+      expect(responses.get("read")).toMatchObject({
+        ok: false,
+        error: { code: "PERMISSION_DENIED" },
+      });
+      expect(responses.get("write")).toMatchObject({
+        ok: false,
+        error: { code: "PERMISSION_DENIED" },
+      });
+      expect(responses.get("cmd")).toMatchObject({
+        ok: false,
+        error: { code: "PERMISSION_DENIED" },
+      });
+      expect(workspaceReadFile).not.toHaveBeenCalled();
+      expect(workspaceWriteFile).not.toHaveBeenCalled();
+      expect(runCommand).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("message", onMessage);
+    }
   });
 });

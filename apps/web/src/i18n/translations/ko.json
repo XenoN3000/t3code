@@ -2629,11 +2629,20 @@
   "27a6b1d0f7d6626c": "새 스레드",
   "fd2bbe0d214f4977": ["플러그인 저장소 키 한도(", ["limit"], ")에 도달했습니다."],
   "e899ae0aca05bd1f": "플러그인 호스트 요청에 실패했습니다.",
+  "0359dede17b78b67": "Listing projects is unavailable in this host.",
   "78e27a6dccdb0b19": "이 호스트에서는 토스트 알림을 사용할 수 없습니다.",
   "c94063e4e9103161": "이 호스트에서는 파일 열기를 사용할 수 없습니다.",
   "4d6a8d6ccae7574d": "현재 세션에 orchestration:operate 범위가 없습니다.",
   "c8b478a0c0b645da": "이 호스트에서는 프롬프트 전송을 사용할 수 없습니다.",
   "7f3372beb21bbe87": "이 호스트에서는 외부 URL 열기를 사용할 수 없습니다.",
+  "acb16f6279188db4": "Current session lacks filesystem:read scope.",
+  "efc70f31d3b20b0b": "Listing workspace entries is unavailable in this host.",
+  "f9c38173d7c28285": "No active workspace root is available for this request.",
+  "a8a7ce9e4bb06df0": "Reading workspace files is unavailable in this host.",
+  "529f011f5d9b350e": "Current session lacks filesystem:write scope.",
+  "edfead2b6be7004a": "Writing workspace files is unavailable in this host.",
+  "d7b09606e8b95a1e": "Current session lacks terminal:operate scope.",
+  "09a344ea6168d09a": "Running plugin commands is unavailable in this host.",
   "e69e0f1e50c8bdf5": "잘못된 형식의 플러그인 브리지 요청입니다.",
   "c48822880fb72b03": [
     "플러그인 '",
@@ -12917,6 +12926,8 @@
   "40b599f048fe385f": "프롬프트를 전송할 수 없습니다.",
   "99f5b6cce4b4961c": "외부 플러그인 링크는 http(s)를 사용해야 합니다.",
   "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "68d815236788a793": "File changed on disk.",
+  "a9f87230792f692d": "Could not write file.",
   "98ca9c247f98e57b": [
     {
       "i": 1,
@@ -17296,6 +17307,19 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "5ad0c3d10b0dc13a": [
+    "Command: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
   ],
   "1fd704533855ba4a": [
     "권한: ",

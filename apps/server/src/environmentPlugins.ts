@@ -7,6 +7,7 @@ import {
   PLUGIN_MANIFEST_FILENAME,
   PLUGIN_MANIFEST_MAX_BYTES,
   SAFE_PLUGIN_COMMAND_PATTERN,
+  type PluginCommandDescriptor,
   type PluginDescriptor,
   type PluginDiagnostic,
   type PluginEditorDescriptor,
@@ -482,10 +483,44 @@ const readDiscoveredPlugins = Effect.fn("EnvironmentPlugins.readDiscoveredPlugin
 
     if (hasEscapingAsset) continue;
 
+    const validCommands: Array<PluginCommandDescriptor> = [];
+    const seenCommandIds = new Set<string>();
+    for (const command of descriptor.commands) {
+      if (!SAFE_PLUGIN_COMMAND_PATTERN.test(command.command)) {
+        diagnostics.push(
+          makeDiagnostic({
+            pluginId: descriptor.id,
+            directoryName: entry,
+            filePath: manifestPath,
+            severity: "error",
+            phase: "manifest",
+            message: `Command '${command.id}' has unsafe executable '${command.command}'.`,
+          }),
+        );
+        continue;
+      }
+      if (seenCommandIds.has(command.id)) {
+        diagnostics.push(
+          makeDiagnostic({
+            pluginId: descriptor.id,
+            directoryName: entry,
+            filePath: manifestPath,
+            severity: "error",
+            phase: "conflict",
+            message: `Duplicate command id '${command.id}'.`,
+          }),
+        );
+        continue;
+      }
+      seenCommandIds.add(command.id);
+      validCommands.push(command);
+    }
+
     const resolvedDescriptor: PluginDescriptor = {
       ...descriptor,
       editors: validEditors,
       panels: validPanels,
+      commands: validCommands,
     };
     plugins.push(resolvedDescriptor);
     if (resolvedDescriptor.enabled) {

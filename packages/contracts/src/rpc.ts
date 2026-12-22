@@ -114,7 +114,13 @@ import {
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
-import { ServerSetPluginEnabledInput, ServerSetPluginEnabledResult } from "./plugin.ts";
+import {
+  PluginCommandError,
+  PluginRunCommandInput,
+  PluginRunCommandResult,
+  ServerSetPluginEnabledInput,
+  ServerSetPluginEnabledResult,
+} from "./plugin.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -718,6 +724,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverSetPluginEnabled: "server.setPluginEnabled",
+  pluginsRunCommand: "plugins.runCommand",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1388,6 +1395,12 @@ const WsServerSetPluginEnabledRpc = Rpc.make(WS_METHODS.serverSetPluginEnabled, 
   payload: ServerSetPluginEnabledInput,
   success: ServerSetPluginEnabledResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsRunCommandRpc = Rpc.make(WS_METHODS.pluginsRunCommand, {
+  payload: PluginRunCommandInput,
+  success: PluginRunCommandResult,
+  error: Schema.Union([PluginCommandError, EnvironmentAuthorizationError]),
 });
 
 const WsCloudGetRelayClientStatusRpc = Rpc.make(WS_METHODS.cloudGetRelayClientStatus, {
@@ -2919,6 +2932,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerSetPluginEnabledRpc,
+  WsPluginsRunCommandRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,

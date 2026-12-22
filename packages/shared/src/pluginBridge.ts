@@ -1,4 +1,12 @@
-import { EditorId, PluginPermission, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  EditorId,
+  PluginCommandId,
+  PluginPermission,
+  PluginRunCommandParams,
+  PositiveInt,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -8,6 +16,7 @@ export const PLUGIN_BRIDGE_VERSION = 1 as const;
 const PLUGIN_STORAGE_MAX_KEY_LENGTH = 128;
 export const PLUGIN_STORAGE_MAX_VALUE_BYTES = 16 * 1024;
 export const PLUGIN_STORAGE_MAX_KEYS = 64;
+const PLUGIN_BRIDGE_FILE_PATH_MAX_LENGTH = 4096;
 
 export const PluginBridgeThemeMode = Schema.Literals(["light", "dark"]);
 export type PluginBridgeThemeMode = typeof PluginBridgeThemeMode.Type;
@@ -100,6 +109,35 @@ export const PluginBridgeStorageSetParams = Schema.Struct({
 });
 export type PluginBridgeStorageSetParams = typeof PluginBridgeStorageSetParams.Type;
 
+export const PluginBridgeWorkspaceListEntriesParams = Schema.Struct({
+  cwd: Schema.optionalKey(TrimmedNonEmptyString),
+  directoryPath: Schema.optionalKey(Schema.String),
+});
+export type PluginBridgeWorkspaceListEntriesParams =
+  typeof PluginBridgeWorkspaceListEntriesParams.Type;
+
+export const PluginBridgeWorkspaceReadFileParams = Schema.Struct({
+  cwd: Schema.optionalKey(TrimmedNonEmptyString),
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PLUGIN_BRIDGE_FILE_PATH_MAX_LENGTH)),
+  allowMissing: Schema.optionalKey(Schema.Boolean),
+});
+export type PluginBridgeWorkspaceReadFileParams = typeof PluginBridgeWorkspaceReadFileParams.Type;
+
+export const PluginBridgeWorkspaceWriteFileParams = Schema.Struct({
+  cwd: Schema.optionalKey(TrimmedNonEmptyString),
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PLUGIN_BRIDGE_FILE_PATH_MAX_LENGTH)),
+  contents: Schema.String,
+  ifRevisions: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type PluginBridgeWorkspaceWriteFileParams = typeof PluginBridgeWorkspaceWriteFileParams.Type;
+
+export const PluginBridgeRunCommandParams = Schema.Struct({
+  commandId: PluginCommandId,
+  cwd: Schema.optionalKey(TrimmedNonEmptyString),
+  params: Schema.optionalKey(PluginRunCommandParams),
+});
+export type PluginBridgeRunCommandParams = typeof PluginBridgeRunCommandParams.Type;
+
 const RequestBaseFields = {
   channel: Schema.Literal(PLUGIN_BRIDGE_CHANNEL),
   version: Schema.Literal(PLUGIN_BRIDGE_VERSION),
@@ -123,6 +161,11 @@ export const PluginBridgeRequestEnvelope = Schema.Union([
   Schema.Struct({
     ...RequestBaseFields,
     method: Schema.Literal("getContext"),
+    params: EmptyObjectOrOmitted,
+  }),
+  Schema.Struct({
+    ...RequestBaseFields,
+    method: Schema.Literal("listProjects"),
     params: EmptyObjectOrOmitted,
   }),
   Schema.Struct({
@@ -165,6 +208,28 @@ export const PluginBridgeRequestEnvelope = Schema.Union([
     method: Schema.Literal("storageKeys"),
     params: EmptyObjectOrOmitted,
   }),
+  Schema.Struct({
+    ...RequestBaseFields,
+    method: Schema.Literal("workspaceListEntries"),
+    params: PluginBridgeWorkspaceListEntriesParams.pipe(
+      Schema.withDecodingDefault(Effect.succeed({})),
+    ),
+  }),
+  Schema.Struct({
+    ...RequestBaseFields,
+    method: Schema.Literal("workspaceReadFile"),
+    params: PluginBridgeWorkspaceReadFileParams,
+  }),
+  Schema.Struct({
+    ...RequestBaseFields,
+    method: Schema.Literal("workspaceWriteFile"),
+    params: PluginBridgeWorkspaceWriteFileParams,
+  }),
+  Schema.Struct({
+    ...RequestBaseFields,
+    method: Schema.Literal("runCommand"),
+    params: PluginBridgeRunCommandParams,
+  }),
 ]);
 export type PluginBridgeRequestEnvelope = typeof PluginBridgeRequestEnvelope.Type;
 export type PluginBridgeMethod = PluginBridgeRequestEnvelope["method"];
@@ -175,6 +240,7 @@ const PLUGIN_BRIDGE_METHOD_PERMISSION: Readonly<
   ping: null,
   getTheme: null,
   getContext: "context:read",
+  listProjects: "context:read",
   showToast: "notifications",
   openFile: "files:open",
   sendPrompt: "threads:sendPrompt",
@@ -183,6 +249,10 @@ const PLUGIN_BRIDGE_METHOD_PERMISSION: Readonly<
   storageSet: "storage",
   storageDelete: "storage",
   storageKeys: "storage",
+  workspaceListEntries: "workspace:read",
+  workspaceReadFile: "workspace:read",
+  workspaceWriteFile: "workspace:write",
+  runCommand: "commands:run",
 };
 
 export function requiredPermissionForPluginBridgeMethod(
@@ -205,6 +275,7 @@ export const PluginBridgeErrorCode = Schema.Literals([
   "UNSUPPORTED_METHOD",
   "UNSUPPORTED_IN_CONTEXT",
   "INVALID_ARGUMENT",
+  "CONFLICT",
   "HOST_ERROR",
 ]);
 export type PluginBridgeErrorCode = typeof PluginBridgeErrorCode.Type;

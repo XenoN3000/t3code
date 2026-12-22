@@ -1,11 +1,18 @@
 import {
+  PLUGIN_COMMAND_PARAM_DEFAULT_MAX_LENGTH,
+  PLUGIN_COMMAND_PARAM_MAX_LENGTH,
   PLUGIN_MANIFEST_MAX_BYTES,
+  type PluginCommandContribution,
+  type PluginCommandDescriptor,
+  type PluginCommandParam,
+  type PluginCommandParamFormat,
   type PluginDescriptor,
   type PluginDiagnostic,
   type PluginEditorDescriptor,
   PluginId,
   PluginManifest,
   type PluginPanelDescriptor,
+  type PluginRunCommandParamValue,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
@@ -191,6 +198,16 @@ export function manifestToPluginDescriptor(
     ...(panel.icon !== undefined ? { iconRelativePath: panel.icon } : {}),
     ...(panel.description !== undefined ? { description: panel.description } : {}),
   }));
+  const commands: ReadonlyArray<PluginCommandDescriptor> = manifest.commands.map((command) => ({
+    pluginId: manifest.id,
+    id: command.id,
+    label: command.label,
+    ...(command.description !== undefined ? { description: command.description } : {}),
+    command: command.command,
+    baseArgs: command.baseArgs,
+    ...(command.params !== undefined ? { params: command.params } : {}),
+    timeoutMs: command.timeoutMs,
+  }));
   return {
     id: manifest.id,
     name: manifest.name,
@@ -203,6 +220,205 @@ export function manifestToPluginDescriptor(
     ...(manifest.csp !== undefined ? { csp: manifest.csp } : {}),
     editors,
     panels,
+    commands,
     ...(options.directoryPath !== undefined ? { directoryPath: options.directoryPath } : {}),
   };
+}
+
+const CONTROL_CHAR_PATTERN = /[\0\r\n]/;
+
+const COMMAND_PARAM_FORMAT_PATTERNS: Readonly<
+  Record<Exclude<PluginCommandParamFormat, "text">, RegExp>
+> = {
+  slug: /^[a-z0-9][a-z0-9-]*$/,
+  identifier: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+  "comma-list": /^[A-Za-z0-9][A-Za-z0-9._-]*(?:,[A-Za-z0-9][A-Za-z0-9._-]*)*$/,
+  language: /^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$/,
+};
+
+const COMMAND_PARAM_MAX_LIST_ITEMS = 64;
+
+function validateCommandStringValue(
+  param: PluginCommandParam,
+  value: string,
+  maxLength: number,
+): string | null {
+  if (CONTROL_CHAR_PATTERN.test(value)) {
+    return `Parameter '${param.name}' cannot contain NUL or newline characters.`;
+  }
+  if (value.trim().length === 0) {
+    return `Parameter '${param.name}' cannot be empty.`;
+  }
+  if (value.length > maxLength) {
+    return `Parameter '${param.name}' exceeds maximum length of ${maxLength}.`;
+  }
+  if (param.values !== undefined && !param.values.includes(value)) {
+    return `Parameter '${param.name}' value '${value}' is not in allowed values.`;
+  }
+  if (param.format !== undefined && param.format !== "text") {
+    const pattern = COMMAND_PARAM_FORMAT_PATTERNS[param.format];
+    if (!pattern.test(value)) {
+      return `Parameter '${param.name}' does not match format '${param.format}'.`;
+    }
+  }
+  return null;
+}
+
+function appendFlagValue(
+  argv: Array<string>,
+  flag: string,
+  value: string,
+  equalsStyle: boolean | undefined,
+): void {
+  if (equalsStyle === true) {
+    argv.push(`${flag}=${value}`);
+  } else {
+    argv.push(flag, value);
+  }
+}
+
+function appendCommandParamArgv(
+  argv: Array<string>,
+  param: PluginCommandParam,
+  rawValue: PluginRunCommandParamValue,
+): string | null {
+  const maxLength = Math.min(
+    param.maxLength ?? PLUGIN_COMMAND_PARAM_DEFAULT_MAX_LENGTH,
+    PLUGIN_COMMAND_PARAM_MAX_LENGTH,
+  );
+
+  if (param.kind === "positional") {
+    if (typeof rawValue !== "string") {
+      return `Positional parameter '${param.name}' must be a string.`;
+    }
+    const validationError = validateCommandStringValue(param, rawValue, maxLength);
+    if (validationError !== null) {
+      return validationError;
+    }
+    if (rawValue.startsWith("-") && !(param.values?.includes(rawValue) ?? false)) {
+      return `Positional parameter '${param.name}' cannot start with '-'.`;
+    }
+    argv.push(rawValue);
+    return null;
+  }
+
+  switch (param.valueKind) {
+    case "boolean": {
+      if (typeof rawValue !== "boolean") {
+        return `Boolean flag parameter '${param.name}' must be a boolean.`;
+      }
+      if (rawValue) {
+        argv.push(param.flag);
+      }
+      return null;
+    }
+    case "enum": {
+      if (typeof rawValue !== "string") {
+        return `Enum flag parameter '${param.name}' must be a string.`;
+      }
+      if (param.values === undefined || param.values.length === 0) {
+        return `Enum flag parameter '${param.name}' has no allowed values.`;
+      }
+      const validationError = validateCommandStringValue(param, rawValue, maxLength);
+      if (validationError !== null) {
+        return validationError;
+      }
+      appendFlagValue(argv, param.flag, rawValue, param.equalsStyle);
+      return null;
+    }
+    case "string": {
+      if (typeof rawValue !== "string") {
+        return `Flag parameter '${param.name}' must be a string.`;
+      }
+      const validationError = validateCommandStringValue(param, rawValue, maxLength);
+      if (validationError !== null) {
+        return validationError;
+      }
+      appendFlagValue(argv, param.flag, rawValue, param.equalsStyle);
+      return null;
+    }
+    case "stringList": {
+      if (!Array.isArray(rawValue)) {
+        return `Flag parameter '${param.name}' must be an array of strings.`;
+      }
+      if (rawValue.length === 0) {
+        return param.required === true
+          ? `Flag parameter '${param.name}' requires at least one value.`
+          : null;
+      }
+      if (rawValue.length > COMMAND_PARAM_MAX_LIST_ITEMS) {
+        return `Flag parameter '${param.name}' exceeds ${COMMAND_PARAM_MAX_LIST_ITEMS} items.`;
+      }
+      const items: Array<string> = [];
+      for (const item of rawValue) {
+        if (typeof item !== "string") {
+          return `Flag parameter '${param.name}' items must be strings.`;
+        }
+        if (item.includes(",")) {
+          return `Flag parameter '${param.name}' items cannot contain commas.`;
+        }
+        const validationError = validateCommandStringValue(param, item, maxLength);
+        if (validationError !== null) {
+          return validationError;
+        }
+        items.push(item);
+      }
+      const joined = items.join(",");
+      if (joined.length > PLUGIN_COMMAND_PARAM_MAX_LENGTH) {
+        return `Flag parameter '${param.name}' exceeds maximum combined length of ${PLUGIN_COMMAND_PARAM_MAX_LENGTH}.`;
+      }
+      appendFlagValue(argv, param.flag, joined, param.equalsStyle);
+      return null;
+    }
+  }
+}
+
+export type BuildPluginCommandArgvResult =
+  | { readonly ok: true; readonly argv: ReadonlyArray<string> }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * Validates `rawParams` against `command.params` and builds argv starting with `command.baseArgs`.
+ * `stringList` flags validate every item and emit a single comma-joined value (matching CLIs like `openspec init --tools a,b`).
+ */
+export function buildPluginCommandArgv(
+  command: Pick<PluginCommandContribution, "baseArgs" | "params">,
+  rawParams?: Readonly<Record<string, PluginRunCommandParamValue>>,
+): BuildPluginCommandArgvResult {
+  const argv: Array<string> = [];
+  for (const baseArg of command.baseArgs) {
+    if (CONTROL_CHAR_PATTERN.test(baseArg)) {
+      return { ok: false, message: "Command base arguments cannot contain control characters." };
+    }
+    argv.push(baseArg);
+  }
+
+  const params = command.params ?? [];
+  const declaredNames = new Set(params.map((param) => param.name));
+  if (rawParams !== undefined) {
+    if (!Predicate.isObject(rawParams)) {
+      return { ok: false, message: "Command parameters must be an object." };
+    }
+    for (const key of Object.keys(rawParams)) {
+      if (!declaredNames.has(key)) {
+        return { ok: false, message: `Undeclared command parameter '${key}'.` };
+      }
+    }
+  }
+
+  for (const param of params) {
+    const rawValue = rawParams?.[param.name];
+    if (rawValue === undefined) {
+      if (param.required === true) {
+        return { ok: false, message: `Missing required parameter '${param.name}'.` };
+      }
+      continue;
+    }
+    const error = appendCommandParamArgv(argv, param, rawValue);
+    if (error !== null) {
+      return { ok: false, message: error };
+    }
+  }
+
+  return { ok: true, argv };
 }

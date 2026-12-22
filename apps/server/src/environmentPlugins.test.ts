@@ -394,4 +394,164 @@ describe("environment plugins", () => {
       }),
     ),
   );
+
+  it.effect(
+    "preserves valid commands, keeps disabled plugin commands, isolates invalid commands, and supports legacy manifests",
+    () =>
+      withEnvironmentPlugins(
+        {
+          "openspec-helper": {
+            files: {
+              [PLUGIN_MANIFEST_FILENAME]: JSON.stringify({
+                id: "openspec-helper",
+                name: "OpenSpec Helper",
+                version: "1.0.0",
+                permissions: ["commands:run"],
+                commands: [
+                  {
+                    id: "validate",
+                    label: "Validate",
+                    description: "Validate specs",
+                    command: "openspec",
+                    baseArgs: ["validate", "--json"],
+                    params: [
+                      {
+                        name: "change",
+                        kind: "positional",
+                        format: "slug",
+                      },
+                      {
+                        name: "strict",
+                        kind: "flag",
+                        flag: "--strict",
+                        valueKind: "boolean",
+                      },
+                    ],
+                    timeoutMs: 15_000,
+                  },
+                ],
+              }),
+            },
+          },
+          "disabled-cli": {
+            files: {
+              [PLUGIN_MANIFEST_FILENAME]: JSON.stringify({
+                id: "disabled-cli",
+                name: "Disabled CLI",
+                version: "1.0.0",
+                permissions: ["commands:run"],
+                commands: [
+                  {
+                    id: "status",
+                    label: "Status",
+                    command: "openspec",
+                    baseArgs: ["status"],
+                  },
+                ],
+              }),
+            },
+          },
+          "legacy-plugin": {
+            files: {
+              [PLUGIN_MANIFEST_FILENAME]: JSON.stringify({
+                id: "legacy-plugin",
+                name: "Legacy",
+                version: "1.0.0",
+              }),
+            },
+          },
+          "invalid-command-exec": {
+            files: {
+              [PLUGIN_MANIFEST_FILENAME]: JSON.stringify({
+                id: "invalid-command-exec",
+                name: "Invalid Command Exec",
+                version: "1.0.0",
+                permissions: ["commands:run"],
+                commands: [
+                  {
+                    id: "bad",
+                    label: "Bad",
+                    command: "sh -c evil",
+                  },
+                ],
+              }),
+            },
+          },
+          "duplicate-command-id": {
+            files: {
+              [PLUGIN_MANIFEST_FILENAME]: JSON.stringify({
+                id: "duplicate-command-id",
+                name: "Duplicate Command ID",
+                version: "1.0.0",
+                permissions: ["commands:run"],
+                commands: [
+                  {
+                    id: "dup",
+                    label: "One",
+                    command: "openspec",
+                  },
+                  {
+                    id: "dup",
+                    label: "Two",
+                    command: "openspec",
+                  },
+                ],
+              }),
+            },
+          },
+        },
+        Effect.gen(function* () {
+          const service = yield* EnvironmentPlugins.EnvironmentPluginsService;
+          const catalog = yield* service.current;
+
+          assert.deepEqual(
+            catalog.plugins.map((plugin) => plugin.id),
+            ["disabled-cli", "legacy-plugin", "openspec-helper"],
+          );
+
+          const openSpec = catalog.plugins.find((plugin) => plugin.id === "openspec-helper");
+          assert.equal(openSpec?.enabled, true);
+          assert.equal(openSpec?.commands.length, 1);
+          assert.deepEqual(openSpec?.commands[0], {
+            pluginId: "openspec-helper",
+            id: "validate",
+            label: "Validate",
+            description: "Validate specs",
+            command: "openspec",
+            baseArgs: ["validate", "--json"],
+            params: [
+              { name: "change", kind: "positional", format: "slug" },
+              { name: "strict", kind: "flag", flag: "--strict", valueKind: "boolean" },
+            ],
+            timeoutMs: 15_000,
+          });
+
+          const disabled = catalog.plugins.find((plugin) => plugin.id === "disabled-cli");
+          assert.equal(disabled?.enabled, false);
+          assert.equal(disabled?.commands.length, 1);
+          assert.equal(disabled?.commands[0]?.id, "status");
+
+          const legacy = catalog.plugins.find((plugin) => plugin.id === "legacy-plugin");
+          assert.deepEqual(legacy?.commands, []);
+
+          assert.isTrue(
+            catalog.diagnostics.some(
+              (diag) =>
+                diag.directoryName === "invalid-command-exec" &&
+                diag.severity === "error" &&
+                diag.phase === "manifest",
+            ),
+          );
+          assert.isTrue(
+            catalog.diagnostics.some(
+              (diag) =>
+                diag.directoryName === "duplicate-command-id" &&
+                diag.severity === "error" &&
+                diag.phase === "manifest",
+            ),
+          );
+        }),
+        ["disabled-cli"],
+      ),
+  );
 });

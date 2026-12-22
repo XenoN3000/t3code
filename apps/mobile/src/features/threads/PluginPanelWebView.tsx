@@ -7,7 +7,7 @@ import {
 } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   findPluginById,
   findPluginPanel,
@@ -16,20 +16,26 @@ import {
 import {
   createMemoryPluginPanelStorage,
   makePluginPanelHost,
+  PluginBridgeHostError,
   type PluginPanelHost,
 } from "@t3tools/client-runtime/plugins/host";
 import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
   CommandId,
   EnvironmentId,
   MessageId,
   PluginId,
   PluginPanelId,
+  ProjectWriteFileError,
   ThreadId,
   type PluginDescriptor,
   type PluginPanelDescriptor,
   type ProjectId,
 } from "@t3tools/contracts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { MCP_APP_COLOR_SCHEME_PARAM } from "@t3tools/shared/mcpApp";
 import { isAbsolutePath } from "@t3tools/shared/path";
 import {
@@ -58,9 +64,11 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useAssetUrlState } from "../../state/assets";
 import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
+import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { shellEnvironment } from "../../state/shell";
@@ -125,6 +133,20 @@ function shallowEqualObject(left: object | undefined, right: object | undefined)
   );
 }
 
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
+
+function toDisplayError(
+  failure: unknown,
+  messages: ReturnType<typeof useMessages>,
+  fallback: string,
+): Error {
+  const detail =
+    failure instanceof Error
+      ? (errorDisplayMessage(failure, messages) ?? failure.message)
+      : undefined;
+  return new Error(detail ?? fallback);
+}
+
 function wrapInspectorPresentation(
   presentation: ThreadInspectorPresentation,
   closeSheet: ((then?: () => void) => void) | null,
@@ -145,7 +167,14 @@ export function PluginPanelWebView(props: PluginPanelWebViewProps) {
   const closeInspectorSheet = use(InspectorSheetContext);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const projects = useProjects();
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const writeWorkspaceFile = useAtomCommand(projectEnvironment.writeFile, {
+    reportFailure: false,
+  });
+  const runPluginCommand = useAtomCommand(serverEnvironment.runPluginCommand, {
+    reportFailure: false,
+  });
   const { themeId, themeAppearance, themeVariables, systemColorsActive } =
     useAppearancePreferences();
   const htmlTheme = mobileHtmlRenderTheme({
@@ -226,7 +255,10 @@ export function PluginPanelWebView(props: PluginPanelWebViewProps) {
     navigation,
     closeInspectorSheet,
     serverConfig,
+    projects,
     openInEditor,
+    writeWorkspaceFile,
+    runPluginCommand,
     themeSnapshot,
     hostContext,
   });
@@ -239,7 +271,10 @@ export function PluginPanelWebView(props: PluginPanelWebViewProps) {
       navigation,
       closeInspectorSheet,
       serverConfig,
+      projects,
       openInEditor,
+      writeWorkspaceFile,
+      runPluginCommand,
       themeSnapshot,
       hostContext,
     };
@@ -259,9 +294,12 @@ export function PluginPanelWebView(props: PluginPanelWebViewProps) {
     hostContext,
     navigation,
     openInEditor,
+    projects,
     props,
+    runPluginCommand,
     serverConfig,
     themeSnapshot,
+    writeWorkspaceFile,
   ]);
 
   const attachWebView = useStableCallback((view: WebView<object> | null) => {
@@ -283,6 +321,16 @@ export function PluginPanelWebView(props: PluginPanelWebViewProps) {
       },
       getTheme: () => liveRef.current.themeSnapshot,
       getContext: () => liveRef.current.hostContext,
+      listProjects: () => {
+        const live = liveRef.current;
+        return live.projects
+          .filter((entry) => entry.environmentId === live.props.environmentId)
+          .map((entry) => ({
+            projectId: entry.id,
+            name: entry.title,
+            cwd: entry.workspaceRoot,
+          }));
+      },
       showToast: ({ message, title }) => {
         Dialog.alert(title ?? liveRef.current.props.plugin.name, message);
       },
@@ -345,12 +393,11 @@ export function PluginPanelWebView(props: PluginPanelWebViewProps) {
           },
         });
         if (result._tag === "Failure") {
-          const failure = squashAtomCommandFailure(result);
-          const detail =
-            failure instanceof Error
-              ? (errorDisplayMessage(failure, messages) ?? failure.message)
-              : undefined;
-          throw new Error(detail ?? gt`Unable to open file in external editor.`);
+          throw toDisplayError(
+            squashAtomCommandFailure(result),
+            messages,
+            gt`Unable to open file in external editor.`,
+          );
         }
       },
       sendPrompt: async (params) => {
@@ -407,9 +454,115 @@ export function PluginPanelWebView(props: PluginPanelWebViewProps) {
           throw new Error(gt`The link could not be opened.`);
         }
       },
+      workspaceListEntries: async ({ cwd, directoryPath }) => {
+        const environmentId = liveRef.current.props.environmentId;
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.listEntries({
+            environmentId,
+            input: {
+              cwd,
+              ...(directoryPath !== undefined ? { directoryPath } : {}),
+            },
+          }),
+          { refresh: true, signal: AbortSignal.timeout(15_000) },
+        );
+        if (result._tag === "Failure") {
+          throw toDisplayError(
+            squashAtomCommandFailure(result),
+            messages,
+            gt`Unable to list workspace entries.`,
+          );
+        }
+        return result.value;
+      },
+      workspaceReadFile: async ({ cwd, relativePath, allowMissing }) => {
+        const environmentId = liveRef.current.props.environmentId;
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.readFile({
+            environmentId,
+            input: {
+              cwd,
+              relativePath,
+              ...(allowMissing !== undefined ? { allowMissing } : {}),
+            },
+          }),
+          { refresh: true, signal: AbortSignal.timeout(15_000) },
+        );
+        if (result._tag === "Failure") {
+          throw toDisplayError(
+            squashAtomCommandFailure(result),
+            messages,
+            gt`Unable to read workspace file.`,
+          );
+        }
+        const revision =
+          result.value.exists !== false && !result.value.truncated
+            ? fileContentRevision(result.value.contents)
+            : undefined;
+        return {
+          ...result.value,
+          ...(revision !== undefined ? { revision } : {}),
+        };
+      },
+      workspaceWriteFile: async ({ cwd, relativePath, contents, ifRevisions }) => {
+        const live = liveRef.current;
+        const result = await live.writeWorkspaceFile({
+          environmentId: live.props.environmentId,
+          input: {
+            cwd,
+            relativePath,
+            contents,
+            ...(ifRevisions !== undefined ? { ifRevisions: [...ifRevisions] } : {}),
+          },
+        });
+        if (result._tag === "Failure") {
+          const failure = squashAtomCommandFailure(result);
+          if (
+            (isProjectWriteFileError(failure) ||
+              (Predicate.isObject(failure) && "failure" in failure)) &&
+            failure.failure === "changed_on_disk"
+          ) {
+            const message =
+              failure instanceof Error
+                ? (errorDisplayMessage(failure, messages) ?? failure.message)
+                : gt`File changed on disk.`;
+            throw new PluginBridgeHostError("CONFLICT", message);
+          }
+          throw toDisplayError(failure, messages, gt`Unable to write workspace file.`);
+        }
+        return result.value;
+      },
+      runCommand: async ({ commandId, cwd, params }) => {
+        const live = liveRef.current;
+        const result = await live.runPluginCommand({
+          environmentId: live.props.environmentId,
+          input: {
+            pluginId: live.props.plugin.id,
+            commandId,
+            cwd,
+            ...(params !== undefined ? { params } : {}),
+          },
+        });
+        if (result._tag === "Failure") {
+          throw toDisplayError(
+            squashAtomCommandFailure(result),
+            messages,
+            gt`Unable to run plugin command.`,
+          );
+        }
+        return result.value;
+      },
       storage,
       canOperateOrchestration: () =>
         readEnvironmentScope(liveRef.current.props.environmentId, AuthOrchestrationOperateScope),
+      canReadFilesystem: () =>
+        readEnvironmentScope(liveRef.current.props.environmentId, AuthFilesystemReadScope),
+      canWriteFilesystem: () =>
+        readEnvironmentScope(liveRef.current.props.environmentId, AuthFilesystemWriteScope),
+      canOperateTerminal: () =>
+        readEnvironmentScope(liveRef.current.props.environmentId, AuthTerminalOperateScope),
     });
 
     hostRef.current = { id: documentIdentity.id, host };

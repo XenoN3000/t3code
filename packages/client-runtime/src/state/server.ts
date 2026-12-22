@@ -1573,6 +1573,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverSetPluginEnabled,
       concurrency: configConcurrency,
     }),
+    runPluginCommand: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:run-plugin-command",
+      tag: WS_METHODS.pluginsRunCommand,
+    }),
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

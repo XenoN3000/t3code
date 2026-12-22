@@ -40,6 +40,15 @@ function summarizePluginContributions(
   if (plugin.panels.length > 0) {
     parts.push(gt`Panels: ${{ panels: plugin.panels.map((panel) => panel.title).join(", ") }}`);
   }
+  if (plugin.commands.length > 0) {
+    parts.push(
+      gt`Commands: ${{
+        commands: plugin.commands
+          .map((command) => `${command.label} (${command.command})`)
+          .join(", "),
+      }}`,
+    );
+  }
   if (plugin.permissions.length > 0) {
     parts.push(gt`Permissions: ${{ permissions: plugin.permissions.join(", ") }}`);
   }

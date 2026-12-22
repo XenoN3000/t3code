@@ -3637,11 +3637,20 @@
   "27a6b1d0f7d6626c": "Nowy wątek",
   "fd2bbe0d214f4977": ["Osiągnięto limit kluczy pamięci wtyczki (", ["limit"], ")."],
   "e899ae0aca05bd1f": "Żądanie do hosta wtyczki nie powiodło się.",
+  "0359dede17b78b67": "Listing projects is unavailable in this host.",
   "78e27a6dccdb0b19": "Powiadomienia typu toast nie są dostępne na tym hoście.",
   "c94063e4e9103161": "Otwieranie plików nie jest dostępne na tym hoście.",
   "4d6a8d6ccae7574d": "Bieżącej sesji brakuje zakresu orchestration:operate.",
   "c8b478a0c0b645da": "Wysyłanie promptów nie jest dostępne na tym hoście.",
   "7f3372beb21bbe87": "Otwieranie zewnętrznych adresów URL nie jest dostępne na tym hoście.",
+  "acb16f6279188db4": "Current session lacks filesystem:read scope.",
+  "efc70f31d3b20b0b": "Listing workspace entries is unavailable in this host.",
+  "f9c38173d7c28285": "No active workspace root is available for this request.",
+  "a8a7ce9e4bb06df0": "Reading workspace files is unavailable in this host.",
+  "529f011f5d9b350e": "Current session lacks filesystem:write scope.",
+  "edfead2b6be7004a": "Writing workspace files is unavailable in this host.",
+  "d7b09606e8b95a1e": "Current session lacks terminal:operate scope.",
+  "09a344ea6168d09a": "Running plugin commands is unavailable in this host.",
   "e69e0f1e50c8bdf5": "Nieprawidłowo sformułowane żądanie mostka wtyczki.",
   "c48822880fb72b03": [
     "Wtyczka „",
@@ -14807,6 +14816,8 @@
   "40b599f048fe385f": "Nie udało się wysłać promptu.",
   "99f5b6cce4b4961c": "Zewnętrzne linki wtyczek muszą używać protokołu http(s).",
   "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "68d815236788a793": "File changed on disk.",
+  "a9f87230792f692d": "Could not write file.",
   "98ca9c247f98e57b": [
     "Nie można wczytać ",
     {
@@ -19734,6 +19745,19 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "5ad0c3d10b0dc13a": [
+    "Command: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
   ],
   "1fd704533855ba4a": [
     "Uprawnienia: ",

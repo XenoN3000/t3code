@@ -39,7 +39,7 @@ import {
   mergeServerExternalEditors,
   pluginAssetResource,
 } from "./catalog.ts";
-import { makePluginPanelHost } from "./host.ts";
+import { makePluginPanelHost, PluginBridgeHostError } from "./host.ts";
 
 const PLUGINS: ReadonlyArray<PluginDescriptor> = [
   {
@@ -67,6 +67,7 @@ const PLUGINS: ReadonlyArray<PluginDescriptor> = [
         entry: "ui/index.html",
       },
     ],
+    commands: [],
   },
   {
     id: "disabled-plugin",
@@ -92,6 +93,7 @@ const PLUGINS: ReadonlyArray<PluginDescriptor> = [
         entry: "ui/hidden.html",
       },
     ],
+    commands: [],
   },
 ];
 
@@ -225,6 +227,256 @@ describe("plugin panel host bridge", () => {
       id: "p-1",
       ok: false,
       error: { code: "PERMISSION_DENIED" },
+    });
+  });
+
+  it("handles listProjects permissions and returns environment projects", async () => {
+    const deniedSent: Array<unknown> = [];
+    const deniedHost = makePluginPanelHost({
+      pluginId: "rscode-tools",
+      panelId: "inspector",
+      grantedPermissions: [],
+      post: (msg) => deniedSent.push(msg),
+      getTheme: () => ({ theme: "dark" }),
+      getContext: () => ({ environmentId: "env-1", theme: "dark" }),
+      listProjects: () => [{ projectId: "p-1", name: "Repo", cwd: "/repo" }],
+    });
+
+    await deniedHost.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "lp-1",
+      method: "listProjects",
+    });
+    expect(deniedSent.at(-1)).toMatchObject({
+      id: "lp-1",
+      ok: false,
+      error: { code: "PERMISSION_DENIED", missingPermission: "context:read" },
+    });
+
+    const allowedSent: Array<unknown> = [];
+    const allowedHost = makePluginPanelHost({
+      pluginId: "rscode-tools",
+      panelId: "inspector",
+      grantedPermissions: ["context:read"],
+      post: (msg) => allowedSent.push(msg),
+      getTheme: () => ({ theme: "dark" }),
+      getContext: () => ({ environmentId: "env-1", theme: "dark" }),
+      listProjects: () => [{ projectId: "p-1", name: "Repo", cwd: "/repo" }],
+    });
+
+    await allowedHost.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "lp-2",
+      method: "listProjects",
+    });
+    expect(allowedSent.at(-1)).toMatchObject({
+      id: "lp-2",
+      ok: true,
+      result: { projects: [{ projectId: "p-1", name: "Repo", cwd: "/repo" }] },
+    });
+  });
+
+  it("enforces manifest permissions and session scopes for workspace and command methods", async () => {
+    const noPermSent: Array<unknown> = [];
+    const noPermHost = makePluginPanelHost({
+      pluginId: "rscode-tools",
+      panelId: "inspector",
+      grantedPermissions: [],
+      post: (msg) => noPermSent.push(msg),
+      getTheme: () => ({ theme: "dark" }),
+      getContext: () => ({ environmentId: "env-1", projectCwd: "/repo", theme: "dark" }),
+    });
+
+    await noPermHost.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "w-1",
+      method: "workspaceListEntries",
+    });
+    expect(noPermSent.at(-1)).toMatchObject({
+      id: "w-1",
+      ok: false,
+      error: { code: "PERMISSION_DENIED", missingPermission: "workspace:read" },
+    });
+
+    await noPermHost.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "w-2",
+      method: "workspaceReadFile",
+      params: { relativePath: "README.md" },
+    });
+    expect(noPermSent.at(-1)).toMatchObject({
+      id: "w-2",
+      ok: false,
+      error: { code: "PERMISSION_DENIED", missingPermission: "workspace:read" },
+    });
+
+    await noPermHost.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "w-3",
+      method: "workspaceWriteFile",
+      params: { relativePath: "README.md", contents: "hi" },
+    });
+    expect(noPermSent.at(-1)).toMatchObject({
+      id: "w-3",
+      ok: false,
+      error: { code: "PERMISSION_DENIED", missingPermission: "workspace:write" },
+    });
+
+    await noPermHost.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "w-4",
+      method: "runCommand",
+      params: { commandId: "status" },
+    });
+    expect(noPermSent.at(-1)).toMatchObject({
+      id: "w-4",
+      ok: false,
+      error: { code: "PERMISSION_DENIED", missingPermission: "commands:run" },
+    });
+
+    const scopeDeniedSent: Array<unknown> = [];
+    const scopeDeniedHost = makePluginPanelHost({
+      pluginId: "rscode-tools",
+      panelId: "inspector",
+      grantedPermissions: ["workspace:read", "workspace:write", "commands:run"],
+      post: (msg) => scopeDeniedSent.push(msg),
+      getTheme: () => ({ theme: "dark" }),
+      getContext: () => ({ environmentId: "env-1", projectCwd: "/repo", theme: "dark" }),
+      canReadFilesystem: () => false,
+      canWriteFilesystem: () => false,
+      canOperateTerminal: () => false,
+      workspaceListEntries: () => {
+        throw new Error("Should not execute");
+      },
+      workspaceReadFile: () => {
+        throw new Error("Should not execute");
+      },
+      workspaceWriteFile: () => {
+        throw new Error("Should not execute");
+      },
+      runCommand: () => {
+        throw new Error("Should not execute");
+      },
+    });
+
+    for (const [id, method, params] of [
+      ["s-1", "workspaceListEntries", undefined],
+      ["s-2", "workspaceReadFile", { relativePath: "README.md" }],
+      ["s-3", "workspaceWriteFile", { relativePath: "README.md", contents: "hi" }],
+      ["s-4", "runCommand", { commandId: "status" }],
+    ] as const) {
+      await scopeDeniedHost.onMessage({
+        channel: PLUGIN_BRIDGE_CHANNEL,
+        version: PLUGIN_BRIDGE_VERSION,
+        kind: "request",
+        id,
+        method,
+        ...(params ? { params } : {}),
+      });
+      expect(scopeDeniedSent.at(-1)).toMatchObject({
+        id,
+        ok: false,
+        error: { code: "PERMISSION_DENIED" },
+      });
+    }
+  });
+
+  it("resolves cwd (explicit > worktreePath > projectCwd) and propagates PluginBridgeHostError", async () => {
+    const sent: Array<unknown> = [];
+    const recordedCwds: Array<string> = [];
+    let currentContext: { projectCwd?: string; worktreePath?: string } = {
+      projectCwd: "/project",
+      worktreePath: "/worktree",
+    };
+
+    const host = makePluginPanelHost({
+      pluginId: "rscode-tools",
+      panelId: "inspector",
+      grantedPermissions: ["workspace:read", "workspace:write", "commands:run"],
+      post: (msg) => sent.push(msg),
+      getTheme: () => ({ theme: "dark" }),
+      getContext: () => ({
+        environmentId: "env-1",
+        theme: "dark",
+        ...currentContext,
+      }),
+      workspaceListEntries: ({ cwd }) => {
+        recordedCwds.push(cwd);
+        return { entries: [] };
+      },
+      workspaceWriteFile: () => {
+        throw new PluginBridgeHostError("CONFLICT", "File changed on disk.");
+      },
+    });
+
+    await host.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "cwd-1",
+      method: "workspaceListEntries",
+    });
+    expect(sent.at(-1)).toMatchObject({ id: "cwd-1", ok: true });
+
+    await host.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "cwd-2",
+      method: "workspaceListEntries",
+      params: { cwd: "/explicit" },
+    });
+    expect(sent.at(-1)).toMatchObject({ id: "cwd-2", ok: true });
+
+    currentContext = { projectCwd: "/project" };
+    await host.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "cwd-3",
+      method: "workspaceListEntries",
+    });
+    expect(sent.at(-1)).toMatchObject({ id: "cwd-3", ok: true });
+    expect(recordedCwds).toEqual(["/worktree", "/explicit", "/project"]);
+
+    currentContext = {};
+    await host.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "cwd-4",
+      method: "workspaceListEntries",
+    });
+    expect(sent.at(-1)).toMatchObject({
+      id: "cwd-4",
+      ok: false,
+      error: { code: "INVALID_ARGUMENT" },
+    });
+
+    await host.onMessage({
+      channel: PLUGIN_BRIDGE_CHANNEL,
+      version: PLUGIN_BRIDGE_VERSION,
+      kind: "request",
+      id: "conflict-1",
+      method: "workspaceWriteFile",
+      params: { cwd: "/project", relativePath: "a.txt", contents: "new" },
+    });
+    expect(sent.at(-1)).toMatchObject({
+      id: "conflict-1",
+      ok: false,
+      error: { code: "CONFLICT", message: "File changed on disk." },
     });
   });
 });

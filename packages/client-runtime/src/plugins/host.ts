@@ -1,5 +1,12 @@
 import { mSource, msg } from "gt-i18n";
-import type { PluginId, PluginPanelId, PluginPermission } from "@t3tools/contracts";
+import type {
+  PluginCommandId,
+  PluginId,
+  PluginPanelId,
+  PluginPermission,
+  PluginRunCommandParams,
+  PluginRunCommandResult,
+} from "@t3tools/contracts";
 import {
   createPluginBridgeContextNotification,
   createPluginBridgeErrorResponse,
@@ -27,6 +34,23 @@ export interface PluginPanelStorage {
   readonly keys: () => Promise<ReadonlyArray<string>> | ReadonlyArray<string>;
 }
 
+export interface PluginPanelProjectSummary {
+  readonly projectId: string;
+  readonly name: string;
+  readonly cwd: string;
+}
+
+// oxlint-disable-next-line effecttsgo/extends-native-error -- Thrown across Promise/sync host callbacks rather than Effect failure channels.
+export class PluginBridgeHostError extends Error {
+  readonly code: PluginBridgeErrorCode;
+
+  constructor(code: PluginBridgeErrorCode, message: string) {
+    super(message);
+    this.name = "PluginBridgeHostError";
+    this.code = code;
+  }
+}
+
 export interface PluginPanelHostOptions {
   readonly pluginId: PluginId;
   readonly panelId: PluginPanelId;
@@ -36,12 +60,38 @@ export interface PluginPanelHostOptions {
   readonly post: (message: unknown) => void;
   readonly getTheme: () => PluginBridgeThemeSnapshot;
   readonly getContext: () => PluginBridgeHostContext;
+  readonly listProjects?: () =>
+    | Promise<ReadonlyArray<PluginPanelProjectSummary>>
+    | ReadonlyArray<PluginPanelProjectSummary>;
   readonly showToast?: (params: PluginBridgeShowToastParams) => Promise<void> | void;
   readonly openFile?: (params: PluginBridgeOpenFileParams) => Promise<void> | void;
   readonly sendPrompt?: (params: PluginBridgeSendPromptParams) => Promise<void> | void;
   readonly openExternal?: (params: PluginBridgeOpenExternalParams) => Promise<void> | void;
+  readonly workspaceListEntries?: (params: {
+    readonly cwd: string;
+    readonly directoryPath?: string;
+  }) => Promise<unknown> | unknown;
+  readonly workspaceReadFile?: (params: {
+    readonly cwd: string;
+    readonly relativePath: string;
+    readonly allowMissing?: boolean;
+  }) => Promise<unknown> | unknown;
+  readonly workspaceWriteFile?: (params: {
+    readonly cwd: string;
+    readonly relativePath: string;
+    readonly contents: string;
+    readonly ifRevisions?: ReadonlyArray<string>;
+  }) => Promise<unknown> | unknown;
+  readonly runCommand?: (params: {
+    readonly commandId: PluginCommandId;
+    readonly cwd: string;
+    readonly params?: PluginRunCommandParams;
+  }) => Promise<PluginRunCommandResult> | PluginRunCommandResult;
   readonly storage?: PluginPanelStorage;
   readonly canOperateOrchestration?: () => boolean;
+  readonly canReadFilesystem?: () => boolean;
+  readonly canWriteFilesystem?: () => boolean;
+  readonly canOperateTerminal?: () => boolean;
 }
 
 export interface PluginPanelHost {
@@ -113,6 +163,16 @@ export function makePluginPanelHost(options: PluginPanelHostOptions): PluginPane
     );
   };
 
+  const resolveCwd = (requestedCwd: string | undefined): string | null => {
+    const trimmed = requestedCwd?.trim();
+    if (trimmed) {
+      return trimmed;
+    }
+    const context = options.getContext();
+    const candidate = context.worktreePath?.trim() || context.projectCwd?.trim();
+    return candidate ? candidate : null;
+  };
+
   const dispatchRequest = async (req: PluginBridgeRequestEnvelope): Promise<DispatchOutcome> => {
     switch (req.method) {
       case "ping":
@@ -128,6 +188,15 @@ export function makePluginPanelHost(options: PluginPanelHostOptions): PluginPane
         return { _tag: "ok", result: options.getTheme() };
       case "getContext":
         return { _tag: "ok", result: options.getContext() };
+      case "listProjects":
+        if (options.listProjects === undefined) {
+          return {
+            _tag: "error",
+            code: "UNSUPPORTED_IN_CONTEXT",
+            message: mSource(msg("Listing projects is unavailable in this host.")),
+          };
+        }
+        return { _tag: "ok", result: { projects: await options.listProjects() } };
       case "showToast":
         if (options.showToast === undefined) {
           return {
@@ -199,6 +268,140 @@ export function makePluginPanelHost(options: PluginPanelHostOptions): PluginPane
         return { _tag: "ok", result: { deleted: true } };
       case "storageKeys":
         return { _tag: "ok", result: { keys: await storage.keys() } };
+      case "workspaceListEntries": {
+        if (options.canReadFilesystem?.() === false) {
+          return {
+            _tag: "error",
+            code: "PERMISSION_DENIED",
+            message: mSource(msg("Current session lacks filesystem:read scope.")),
+          };
+        }
+        if (options.workspaceListEntries === undefined) {
+          return {
+            _tag: "error",
+            code: "UNSUPPORTED_IN_CONTEXT",
+            message: mSource(msg("Listing workspace entries is unavailable in this host.")),
+          };
+        }
+        const cwd = resolveCwd(req.params.cwd);
+        if (cwd === null) {
+          return {
+            _tag: "error",
+            code: "INVALID_ARGUMENT",
+            message: mSource(msg("No active workspace root is available for this request.")),
+          };
+        }
+        return {
+          _tag: "ok",
+          result: await options.workspaceListEntries({
+            cwd,
+            ...(req.params.directoryPath !== undefined
+              ? { directoryPath: req.params.directoryPath }
+              : {}),
+          }),
+        };
+      }
+      case "workspaceReadFile": {
+        if (options.canReadFilesystem?.() === false) {
+          return {
+            _tag: "error",
+            code: "PERMISSION_DENIED",
+            message: mSource(msg("Current session lacks filesystem:read scope.")),
+          };
+        }
+        if (options.workspaceReadFile === undefined) {
+          return {
+            _tag: "error",
+            code: "UNSUPPORTED_IN_CONTEXT",
+            message: mSource(msg("Reading workspace files is unavailable in this host.")),
+          };
+        }
+        const cwd = resolveCwd(req.params.cwd);
+        if (cwd === null) {
+          return {
+            _tag: "error",
+            code: "INVALID_ARGUMENT",
+            message: mSource(msg("No active workspace root is available for this request.")),
+          };
+        }
+        return {
+          _tag: "ok",
+          result: await options.workspaceReadFile({
+            cwd,
+            relativePath: req.params.relativePath,
+            ...(req.params.allowMissing !== undefined
+              ? { allowMissing: req.params.allowMissing }
+              : {}),
+          }),
+        };
+      }
+      case "workspaceWriteFile": {
+        if (options.canWriteFilesystem?.() === false) {
+          return {
+            _tag: "error",
+            code: "PERMISSION_DENIED",
+            message: mSource(msg("Current session lacks filesystem:write scope.")),
+          };
+        }
+        if (options.workspaceWriteFile === undefined) {
+          return {
+            _tag: "error",
+            code: "UNSUPPORTED_IN_CONTEXT",
+            message: mSource(msg("Writing workspace files is unavailable in this host.")),
+          };
+        }
+        const cwd = resolveCwd(req.params.cwd);
+        if (cwd === null) {
+          return {
+            _tag: "error",
+            code: "INVALID_ARGUMENT",
+            message: mSource(msg("No active workspace root is available for this request.")),
+          };
+        }
+        return {
+          _tag: "ok",
+          result: await options.workspaceWriteFile({
+            cwd,
+            relativePath: req.params.relativePath,
+            contents: req.params.contents,
+            ...(req.params.ifRevisions !== undefined
+              ? { ifRevisions: req.params.ifRevisions }
+              : {}),
+          }),
+        };
+      }
+      case "runCommand": {
+        if (options.canOperateTerminal?.() === false) {
+          return {
+            _tag: "error",
+            code: "PERMISSION_DENIED",
+            message: mSource(msg("Current session lacks terminal:operate scope.")),
+          };
+        }
+        if (options.runCommand === undefined) {
+          return {
+            _tag: "error",
+            code: "UNSUPPORTED_IN_CONTEXT",
+            message: mSource(msg("Running plugin commands is unavailable in this host.")),
+          };
+        }
+        const cwd = resolveCwd(req.params.cwd);
+        if (cwd === null) {
+          return {
+            _tag: "error",
+            code: "INVALID_ARGUMENT",
+            message: mSource(msg("No active workspace root is available for this request.")),
+          };
+        }
+        return {
+          _tag: "ok",
+          result: await options.runCommand({
+            commandId: req.params.commandId,
+            cwd,
+            ...(req.params.params !== undefined ? { params: req.params.params } : {}),
+          }),
+        };
+      }
     }
   };
 
@@ -241,6 +444,10 @@ export function makePluginPanelHost(options: PluginPanelHostOptions): PluginPane
         }
         postIfLive(createPluginBridgeSuccessResponse(req.id, outcome.result));
       } catch (error) {
+        if (error instanceof PluginBridgeHostError) {
+          replyError(req.id, error.code, error.message);
+          return;
+        }
         replyError(req.id, "HOST_ERROR", errorMessage(error));
       }
     },

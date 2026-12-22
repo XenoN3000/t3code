@@ -2,15 +2,20 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { pluginAssetResource } from "@t3tools/client-runtime/plugins";
 import {
   makePluginPanelHost,
+  PluginBridgeHostError,
   type PluginPanelHost,
   type PluginPanelHostOptions,
   type PluginPanelStorage,
 } from "@t3tools/client-runtime/plugins/host";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
+  ProjectWriteFileError,
   ThreadId,
   type EditorId,
   type EnvironmentId,
@@ -22,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { MCP_APP_COLOR_SCHEME_PARAM } from "@t3tools/shared/mcpApp";
 import { isAbsolutePath } from "@t3tools/shared/path";
 import {
@@ -46,7 +52,10 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn, newMessageId } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useProjects } from "~/state/entities";
 import { useEnvironment } from "~/state/environments";
+import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { readEnvironmentScope } from "~/state/session";
 import { shellEnvironment } from "~/state/shell";
@@ -80,12 +89,20 @@ export interface PluginSandboxFrameProps {
   readonly assetFailed?: boolean;
   readonly themeSnapshot: PluginBridgeThemeSnapshot;
   readonly hostContext: PluginBridgeHostContext;
+  readonly listProjects?: PluginPanelHostOptions["listProjects"];
   readonly showToast?: PluginPanelHostOptions["showToast"];
   readonly openFile?: PluginPanelHostOptions["openFile"];
   readonly sendPrompt?: PluginPanelHostOptions["sendPrompt"];
   readonly openExternal?: PluginPanelHostOptions["openExternal"];
+  readonly workspaceListEntries?: PluginPanelHostOptions["workspaceListEntries"];
+  readonly workspaceReadFile?: PluginPanelHostOptions["workspaceReadFile"];
+  readonly workspaceWriteFile?: PluginPanelHostOptions["workspaceWriteFile"];
+  readonly runCommand?: PluginPanelHostOptions["runCommand"];
   readonly storage?: PluginPanelStorage | undefined;
   readonly canOperateOrchestration?: (() => boolean) | undefined;
+  readonly canReadFilesystem?: (() => boolean) | undefined;
+  readonly canWriteFilesystem?: (() => boolean) | undefined;
+  readonly canOperateTerminal?: (() => boolean) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -169,12 +186,20 @@ export function PluginSandboxFrame({
   assetFailed = false,
   themeSnapshot,
   hostContext,
+  listProjects,
   showToast,
   openFile,
   sendPrompt,
   openExternal,
+  workspaceListEntries,
+  workspaceReadFile,
+  workspaceWriteFile,
+  runCommand,
   storage,
   canOperateOrchestration,
+  canReadFilesystem,
+  canWriteFilesystem,
+  canOperateTerminal,
   className,
 }: PluginSandboxFrameProps) {
   const gt = useGT();
@@ -209,11 +234,19 @@ export function PluginSandboxFrame({
     plugin,
     panel,
     storage,
+    listProjects,
     showToast,
     openFile,
     sendPrompt,
     openExternal,
+    workspaceListEntries,
+    workspaceReadFile,
+    workspaceWriteFile,
+    runCommand,
     canOperateOrchestration,
+    canReadFilesystem,
+    canWriteFilesystem,
+    canOperateTerminal,
     themeSnapshot,
     hostContext,
   }));
@@ -231,6 +264,20 @@ export function PluginSandboxFrame({
       },
       getTheme: () => readLive().themeSnapshot,
       getContext: () => readLive().hostContext,
+      ...(current.listProjects !== undefined
+        ? {
+            listProjects: () => {
+              const fn = readLive().listProjects;
+              if (fn === undefined) {
+                throw new PluginBridgeHostError(
+                  "UNSUPPORTED_IN_CONTEXT",
+                  gt`Listing projects is unavailable in this host.`,
+                );
+              }
+              return fn();
+            },
+          }
+        : {}),
       showToast: async (params) => {
         const live = readLive();
         if (live.showToast !== undefined) {
@@ -275,8 +322,67 @@ export function PluginSandboxFrame({
         }
         view.open(params.url, "_blank", "noopener,noreferrer");
       },
+      ...(current.workspaceListEntries !== undefined
+        ? {
+            workspaceListEntries: (params) => {
+              const fn = readLive().workspaceListEntries;
+              if (fn === undefined) {
+                throw new PluginBridgeHostError(
+                  "UNSUPPORTED_IN_CONTEXT",
+                  gt`Listing workspace entries is unavailable in this host.`,
+                );
+              }
+              return fn(params);
+            },
+          }
+        : {}),
+      ...(current.workspaceReadFile !== undefined
+        ? {
+            workspaceReadFile: (params) => {
+              const fn = readLive().workspaceReadFile;
+              if (fn === undefined) {
+                throw new PluginBridgeHostError(
+                  "UNSUPPORTED_IN_CONTEXT",
+                  gt`Reading workspace files is unavailable in this host.`,
+                );
+              }
+              return fn(params);
+            },
+          }
+        : {}),
+      ...(current.workspaceWriteFile !== undefined
+        ? {
+            workspaceWriteFile: (params) => {
+              const fn = readLive().workspaceWriteFile;
+              if (fn === undefined) {
+                throw new PluginBridgeHostError(
+                  "UNSUPPORTED_IN_CONTEXT",
+                  gt`Writing workspace files is unavailable in this host.`,
+                );
+              }
+              return fn(params);
+            },
+          }
+        : {}),
+      ...(current.runCommand !== undefined
+        ? {
+            runCommand: (params) => {
+              const fn = readLive().runCommand;
+              if (fn === undefined) {
+                throw new PluginBridgeHostError(
+                  "UNSUPPORTED_IN_CONTEXT",
+                  gt`Running plugin commands is unavailable in this host.`,
+                );
+              }
+              return fn(params);
+            },
+          }
+        : {}),
       storage: resolvedStorage,
       canOperateOrchestration: () => readLive().canOperateOrchestration?.() ?? false,
+      canReadFilesystem: () => readLive().canReadFilesystem?.() ?? false,
+      canWriteFilesystem: () => readLive().canWriteFilesystem?.() ?? false,
+      canOperateTerminal: () => readLive().canOperateTerminal?.() ?? false,
     });
 
     const handleMessage = (event: MessageEvent) => {
@@ -345,6 +451,7 @@ export function PluginSandboxFrame({
 }
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
 
 export function resolvePluginPromptTargetThreadId(
   requestedThreadId: string | undefined,
@@ -374,10 +481,15 @@ export function PluginFrame({
   const gt = useGT();
   const theme = useHtmlRenderTheme();
   const environment = useEnvironment(environmentId);
+  const projects = useProjects();
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const availableEditors: ReadonlyArray<EditorId> = serverConfig?.availableEditors ?? [];
   const [preferredEditor] = usePreferredEditor(availableEditors);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const writeProjectFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
+  const runPluginCommand = useAtomCommand(serverEnvironment.runPluginCommand, {
+    reportFailure: false,
+  });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -413,6 +525,108 @@ export function PluginFrame({
       canOperateOrchestration={() =>
         readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
       }
+      canReadFilesystem={() => readEnvironmentScope(environmentId, AuthFilesystemReadScope)}
+      canWriteFilesystem={() => readEnvironmentScope(environmentId, AuthFilesystemWriteScope)}
+      canOperateTerminal={() => readEnvironmentScope(environmentId, AuthTerminalOperateScope)}
+      listProjects={() =>
+        projects
+          .filter((entry) => entry.environmentId === environmentId)
+          .map((entry) => ({
+            projectId: entry.id,
+            name: entry.title,
+            cwd: entry.workspaceRoot,
+          }))
+      }
+      workspaceListEntries={async ({ cwd, directoryPath }) => {
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.listEntries({
+            environmentId,
+            input: {
+              cwd,
+              ...(directoryPath !== undefined ? { directoryPath } : {}),
+            },
+          }),
+          { refresh: true, signal: AbortSignal.timeout(15_000) },
+        );
+        if (result._tag === "Failure") {
+          throw squashAtomCommandFailure(result);
+        }
+        return result.value;
+      }}
+      workspaceReadFile={async ({ cwd, relativePath, allowMissing }) => {
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.readFile({
+            environmentId,
+            input: {
+              cwd,
+              relativePath,
+              ...(allowMissing !== undefined ? { allowMissing } : {}),
+            },
+          }),
+          { refresh: true, signal: AbortSignal.timeout(15_000) },
+        );
+        if (result._tag === "Failure") {
+          throw squashAtomCommandFailure(result);
+        }
+        const value = result.value;
+        return {
+          ...value,
+          ...(value.exists !== false && !value.truncated
+            ? { revision: fileContentRevision(value.contents) }
+            : {}),
+        };
+      }}
+      workspaceWriteFile={async ({ cwd, relativePath, contents, ifRevisions }) => {
+        const result = await writeProjectFile({
+          environmentId,
+          input: {
+            cwd,
+            relativePath,
+            contents,
+            ...(ifRevisions !== undefined ? { ifRevisions } : {}),
+          },
+        });
+        if (result._tag === "Failure") {
+          const failure = squashAtomCommandFailure(result);
+          if (isProjectWriteFileError(failure)) {
+            if (failure.failure === "changed_on_disk") {
+              throw new PluginBridgeHostError("CONFLICT", failure.message);
+            }
+            throw failure;
+          }
+          if (
+            typeof failure === "object" &&
+            failure !== null &&
+            "failure" in failure &&
+            failure.failure === "changed_on_disk"
+          ) {
+            const message =
+              "message" in failure && typeof failure.message === "string"
+                ? failure.message
+                : gt`File changed on disk.`;
+            throw new PluginBridgeHostError("CONFLICT", message);
+          }
+          throw failure instanceof Error ? failure : new Error(gt`Could not write file.`);
+        }
+        return result.value;
+      }}
+      runCommand={async ({ commandId, cwd, params }) => {
+        const result = await runPluginCommand({
+          environmentId,
+          input: {
+            pluginId: plugin.id,
+            commandId,
+            cwd,
+            ...(params !== undefined ? { params } : {}),
+          },
+        });
+        if (result._tag === "Failure") {
+          throw squashAtomCommandFailure(result);
+        }
+        return result.value;
+      }}
       openFile={async (params) => {
         if (onOpenFile !== undefined) {
           await onOpenFile(params);

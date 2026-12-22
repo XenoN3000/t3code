@@ -3,7 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AssetResource } from "./assets.ts";
-import { AuthSettingsWriteScope } from "./auth.ts";
+import { AuthSettingsWriteScope, AuthTerminalOperateScope } from "./auth.ts";
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import {
   buildRemoteOpenUrl,
@@ -17,7 +17,12 @@ import {
   mergeExternalEditors,
   remoteSchemeForEditor,
 } from "./editor.ts";
-import { PluginManifest } from "./plugin.ts";
+import {
+  PluginCommandError,
+  PluginManifest,
+  PluginRunCommandInput,
+  PluginRunCommandResult,
+} from "./plugin.ts";
 import { WS_METHODS, WsRpcGroup, WsSubscribeServerConfigRpc } from "./rpc.ts";
 import { ServerConfigStreamEvent } from "./server.ts";
 import {
@@ -30,6 +35,8 @@ import {
 const decodeBuiltInEditorId = Schema.decodeUnknownExit(BuiltInEditorId);
 const decodeEditorId = Schema.decodeUnknownExit(EditorId);
 const decodePluginManifest = Schema.decodeUnknownExit(PluginManifest);
+const decodePluginRunCommandInput = Schema.decodeSync(PluginRunCommandInput);
+const decodePluginRunCommandResult = Schema.decodeSync(PluginRunCommandResult);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const decodeSubscribeServerConfigPayload = Schema.decodeUnknownSync(
@@ -216,8 +223,16 @@ describe("runtime plugin contracts", () => {
         enabled: false,
       }),
     ).toEqual([AuthSettingsWriteScope]);
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.pluginsRunCommand, {
+        pluginId: "spec-board",
+        commandId: "validate",
+        cwd: "/repo",
+      }),
+    ).toEqual([AuthTerminalOperateScope]);
 
     expect(WsRpcGroup.requests.get(WS_METHODS.serverSetPluginEnabled)).toBeDefined();
+    expect(WsRpcGroup.requests.get(WS_METHODS.pluginsRunCommand)).toBeDefined();
     const subPayload = decodeSubscribeServerConfigPayload({
       runtimePlugins: true,
     });
@@ -264,6 +279,7 @@ describe("runtime plugin contracts", () => {
             permissions: ["notifications"],
             editors: [],
             panels: [],
+            commands: [],
           },
           { id: "Bad Plugin!", name: "Ignored", version: "1.0.0", enabled: true },
         ],
@@ -303,6 +319,7 @@ describe("runtime plugin contracts", () => {
             permissions: ["notifications"],
             editors: [],
             panels: [],
+            commands: [],
           },
         ],
         pluginEditors: [
@@ -325,5 +342,237 @@ describe("runtime plugin contracts", () => {
         ],
       },
     });
+  });
+
+  it("validates plugin command declarations, defaults, and run-command contracts", () => {
+    const legacyManifest = decodePluginManifest({
+      id: "legacy-plugin",
+      name: "Legacy",
+      version: "1.0.0",
+    });
+    expect(Exit.isSuccess(legacyManifest)).toBe(true);
+    if (Exit.isSuccess(legacyManifest)) {
+      expect(legacyManifest.value.commands).toEqual([]);
+    }
+
+    const specBoard = decodePluginManifest({
+      id: "spec-board",
+      name: "Spec Board",
+      version: "0.1.0",
+      permissions: ["context:read", "workspace:read", "workspace:write", "commands:run"],
+      commands: [
+        {
+          id: "init",
+          label: "Initialize OpenSpec",
+          command: "openspec",
+          baseArgs: ["init", "--no-animation"],
+          params: [
+            {
+              name: "tools",
+              kind: "flag",
+              flag: "--tools",
+              valueKind: "stringList",
+              format: "slug",
+            },
+            {
+              name: "noCopilotCloud",
+              kind: "flag",
+              flag: "--no-copilot-cloud",
+              valueKind: "boolean",
+            },
+          ],
+        },
+        {
+          id: "status",
+          label: "Change Status",
+          command: "openspec",
+          baseArgs: ["status", "--json"],
+          params: [
+            { name: "change", kind: "flag", flag: "--change", valueKind: "string", format: "slug" },
+          ],
+        },
+        {
+          id: "validate",
+          label: "Validate Specs",
+          command: "openspec",
+          baseArgs: ["validate", "--json", "--no-interactive"],
+          params: [
+            { name: "all", kind: "flag", flag: "--all", valueKind: "boolean" },
+            { name: "strict", kind: "flag", flag: "--strict", valueKind: "boolean" },
+            {
+              name: "report",
+              kind: "flag",
+              flag: "--report",
+              valueKind: "enum",
+              values: ["findings", "summary"],
+              equalsStyle: true,
+            },
+            { name: "target", kind: "positional", format: "slug" },
+          ],
+          timeoutMs: 60_000,
+        },
+        {
+          id: "archive",
+          label: "Archive Change",
+          command: "openspec",
+          baseArgs: ["archive", "-y", "--json"],
+          params: [{ name: "change", kind: "positional", required: true, format: "slug" }],
+        },
+      ],
+    });
+    expect(Exit.isSuccess(specBoard)).toBe(true);
+    if (Exit.isSuccess(specBoard)) {
+      expect(specBoard.value.commands[0]?.timeoutMs).toBe(30_000);
+      expect(specBoard.value.commands[2]?.timeoutMs).toBe(60_000);
+    }
+
+    expect(
+      Exit.isFailure(
+        decodePluginManifest({
+          id: "dup-commands",
+          name: "Dup Commands",
+          version: "1.0.0",
+          commands: [
+            { id: "status", label: "One", command: "openspec", baseArgs: ["status"] },
+            { id: "status", label: "Two", command: "openspec", baseArgs: ["status"] },
+          ],
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isFailure(
+        decodePluginManifest({
+          id: "unsafe-cmd-path",
+          name: "Unsafe Cmd",
+          version: "1.0.0",
+          commands: [{ id: "run", label: "Run", command: "/bin/sh", baseArgs: [] }],
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isFailure(
+        decodePluginManifest({
+          id: "unsafe-cmd-shell",
+          name: "Unsafe Shell",
+          version: "1.0.0",
+          commands: [{ id: "run", label: "Run", command: "openspec;rm", baseArgs: [] }],
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isFailure(
+        decodePluginManifest({
+          id: "bad-flag",
+          name: "Bad Flag",
+          version: "1.0.0",
+          commands: [
+            {
+              id: "run",
+              label: "Run",
+              command: "openspec",
+              baseArgs: [],
+              params: [{ name: "x", kind: "flag", flag: "--bad=flag", valueKind: "boolean" }],
+            },
+          ],
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isFailure(
+        decodePluginManifest({
+          id: "dup-param",
+          name: "Dup Param",
+          version: "1.0.0",
+          commands: [
+            {
+              id: "run",
+              label: "Run",
+              command: "openspec",
+              baseArgs: [],
+              params: [
+                { name: "target", kind: "positional" },
+                { name: "target", kind: "flag", flag: "--target", valueKind: "string" },
+              ],
+            },
+          ],
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isFailure(
+        decodePluginManifest({
+          id: "enum-missing-values",
+          name: "Bad Enum",
+          version: "1.0.0",
+          commands: [
+            {
+              id: "run",
+              label: "Run",
+              command: "openspec",
+              baseArgs: [],
+              params: [{ name: "mode", kind: "flag", flag: "--mode", valueKind: "enum" }],
+            },
+          ],
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      Exit.isFailure(
+        decodePluginManifest({
+          id: "bool-with-values",
+          name: "Bad Bool",
+          version: "1.0.0",
+          commands: [
+            {
+              id: "run",
+              label: "Run",
+              command: "openspec",
+              baseArgs: [],
+              params: [
+                {
+                  name: "yes",
+                  kind: "flag",
+                  flag: "-y",
+                  valueKind: "boolean",
+                  values: ["true"],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    ).toBe(true);
+
+    const runInput = decodePluginRunCommandInput({
+      pluginId: "spec-board",
+      commandId: "validate",
+      cwd: "/repo",
+      params: { all: true, strict: false, report: "findings", target: "add-auth" },
+    });
+    expect(runInput.commandId).toBe("validate");
+
+    const runResult = decodePluginRunCommandResult({
+      exitCode: 1,
+      stdout: '{"valid":false}',
+      stderr: "",
+      truncated: false,
+      timedOut: false,
+    });
+    expect(runResult.exitCode).toBe(1);
+
+    const cmdErr = new PluginCommandError({
+      pluginId: "spec-board",
+      commandId: "validate",
+      reason: "workspace_denied",
+      message: "Workspace root is not registered.",
+    });
+    expect(cmdErr._tag).toBe("PluginCommandError");
+    expect(cmdErr.reason).toBe("workspace_denied");
   });
 });

@@ -3006,11 +3006,20 @@
   "27a6b1d0f7d6626c": "Nouveau fil",
   "fd2bbe0d214f4977": ["Limite de clés de stockage du plugin (", ["limit"], ") atteinte."],
   "e899ae0aca05bd1f": "La requête vers l’hôte du plugin a échoué.",
+  "0359dede17b78b67": "Listing projects is unavailable in this host.",
   "78e27a6dccdb0b19": "Les notifications toast ne sont pas disponibles sur cet hôte.",
   "c94063e4e9103161": "L’ouverture de fichiers n’est pas disponible sur cet hôte.",
   "4d6a8d6ccae7574d": "La session actuelle ne dispose pas du champ d’application orchestration:operate.",
   "c8b478a0c0b645da": "L’envoi de prompts n’est pas disponible sur cet hôte.",
   "7f3372beb21bbe87": "L’ouverture d’URL externes n’est pas disponible sur cet hôte.",
+  "acb16f6279188db4": "Current session lacks filesystem:read scope.",
+  "efc70f31d3b20b0b": "Listing workspace entries is unavailable in this host.",
+  "f9c38173d7c28285": "No active workspace root is available for this request.",
+  "a8a7ce9e4bb06df0": "Reading workspace files is unavailable in this host.",
+  "529f011f5d9b350e": "Current session lacks filesystem:write scope.",
+  "edfead2b6be7004a": "Writing workspace files is unavailable in this host.",
+  "d7b09606e8b95a1e": "Current session lacks terminal:operate scope.",
+  "09a344ea6168d09a": "Running plugin commands is unavailable in this host.",
   "e69e0f1e50c8bdf5": "Requête du pont de plugin mal formée.",
   "c48822880fb72b03": [
     "Le plugin « ",
@@ -13726,6 +13735,8 @@
   "40b599f048fe385f": "Impossible d’envoyer le prompt.",
   "99f5b6cce4b4961c": "Les liens externes des plugins doivent utiliser http(s).",
   "4cb4e7726236bd87": [["plugin"], " : ", ["panel"]],
+  "68d815236788a793": "File changed on disk.",
+  "a9f87230792f692d": "Could not write file.",
   "98ca9c247f98e57b": [
     "Impossible de charger ",
     {
@@ -18354,6 +18365,19 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "5ad0c3d10b0dc13a": [
+    "Command: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
   ],
   "1fd704533855ba4a": [
     "Autorisations : ",

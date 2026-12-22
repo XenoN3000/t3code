@@ -37,7 +37,112 @@ const PLUGIN_PERMISSION_VALUES = [
   "threads:sendPrompt",
   "external:open",
   "storage",
+  "workspace:read",
+  "workspace:write",
+  "commands:run",
 ] as const;
+
+const PLUGIN_COMMAND_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const PLUGIN_COMMAND_PARAM_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const PLUGIN_COMMAND_FLAG_PATTERN = /^--?[A-Za-z0-9][A-Za-z0-9-]*$/;
+export const PLUGIN_COMMAND_DEFAULT_TIMEOUT_MS = 30_000;
+export const PLUGIN_COMMAND_MIN_TIMEOUT_MS = 1_000;
+export const PLUGIN_COMMAND_MAX_TIMEOUT_MS = 120_000;
+export const PLUGIN_COMMAND_PARAM_DEFAULT_MAX_LENGTH = 256;
+export const PLUGIN_COMMAND_PARAM_MAX_LENGTH = 2048;
+
+export const PluginCommandId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(PLUGIN_COMMAND_ID_PATTERN),
+);
+export type PluginCommandId = typeof PluginCommandId.Type;
+
+export const PluginCommandParamFormat = Schema.Literals([
+  "slug",
+  "identifier",
+  "comma-list",
+  "language",
+  "text",
+]);
+export type PluginCommandParamFormat = typeof PluginCommandParamFormat.Type;
+
+export const PluginCommandFlagValueKind = Schema.Literals([
+  "boolean",
+  "string",
+  "enum",
+  "stringList",
+]);
+export type PluginCommandFlagValueKind = typeof PluginCommandFlagValueKind.Type;
+
+const PluginCommandParamName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(PLUGIN_COMMAND_PARAM_NAME_PATTERN),
+);
+
+const PluginCommandParamAllowedValues = Schema.NonEmptyArray(
+  TrimmedNonEmptyString.check(
+    Schema.isMaxLength(PLUGIN_COMMAND_PARAM_MAX_LENGTH),
+    Schema.isPattern(/^[^\r\n\0]+$/),
+  ),
+).check(Schema.isMaxLength(64));
+
+export const PluginCommandPositionalParam = Schema.Struct({
+  name: PluginCommandParamName,
+  kind: Schema.Literal("positional"),
+  required: Schema.optionalKey(Schema.Boolean),
+  format: Schema.optionalKey(PluginCommandParamFormat),
+  maxLength: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(PLUGIN_COMMAND_PARAM_MAX_LENGTH),
+    ),
+  ),
+  values: Schema.optionalKey(PluginCommandParamAllowedValues),
+});
+export type PluginCommandPositionalParam = typeof PluginCommandPositionalParam.Type;
+
+export const PluginCommandFlagParam = Schema.Struct({
+  name: PluginCommandParamName,
+  kind: Schema.Literal("flag"),
+  flag: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(64),
+    Schema.isPattern(PLUGIN_COMMAND_FLAG_PATTERN),
+  ),
+  valueKind: PluginCommandFlagValueKind,
+  required: Schema.optionalKey(Schema.Boolean),
+  format: Schema.optionalKey(PluginCommandParamFormat),
+  maxLength: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(PLUGIN_COMMAND_PARAM_MAX_LENGTH),
+    ),
+  ),
+  values: Schema.optionalKey(PluginCommandParamAllowedValues),
+  equalsStyle: Schema.optionalKey(Schema.Boolean),
+}).check(
+  Schema.makeFilter((param) => {
+    if (param.valueKind === "enum" && param.values === undefined) {
+      return `Flag parameter '${param.name}' with valueKind 'enum' must define non-empty 'values'.`;
+    }
+    if (
+      param.valueKind === "boolean" &&
+      (param.values !== undefined ||
+        param.format !== undefined ||
+        param.maxLength !== undefined ||
+        param.equalsStyle !== undefined)
+    ) {
+      return `Boolean flag parameter '${param.name}' cannot specify 'values', 'format', 'maxLength', or 'equalsStyle'.`;
+    }
+    return true;
+  }),
+);
+export type PluginCommandFlagParam = typeof PluginCommandFlagParam.Type;
+
+export const PluginCommandParam = Schema.Union([
+  PluginCommandPositionalParam,
+  PluginCommandFlagParam,
+]);
+export type PluginCommandParam = typeof PluginCommandParam.Type;
 
 export const PluginId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64),
@@ -144,6 +249,54 @@ export const PluginPanelContribution = Schema.Struct({
 });
 export type PluginPanelContribution = typeof PluginPanelContribution.Type;
 
+const PluginCommandExecutable = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(SAFE_PLUGIN_COMMAND_PATTERN),
+);
+
+const PluginCommandBaseArg = Schema.String.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[^\r\n\0]*$/),
+);
+
+const PluginCommandBaseFields = {
+  id: PluginCommandId,
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  description: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  command: PluginCommandExecutable,
+  params: Schema.optionalKey(Schema.Array(PluginCommandParam).check(Schema.isMaxLength(16))),
+};
+
+const PluginCommandTimeoutMs = Schema.Int.check(
+  Schema.isBetween({
+    minimum: PLUGIN_COMMAND_MIN_TIMEOUT_MS,
+    maximum: PLUGIN_COMMAND_MAX_TIMEOUT_MS,
+  }),
+);
+
+export const PluginCommandContribution = Schema.Struct({
+  ...PluginCommandBaseFields,
+  baseArgs: Schema.Array(PluginCommandBaseArg)
+    .check(Schema.isMaxLength(16))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  timeoutMs: PluginCommandTimeoutMs.pipe(
+    Schema.withDecodingDefault(Effect.succeed(PLUGIN_COMMAND_DEFAULT_TIMEOUT_MS)),
+  ),
+}).check(
+  Schema.makeFilter((command) => {
+    if (command.params === undefined) return true;
+    const names = new Set<string>();
+    for (const param of command.params) {
+      if (names.has(param.name)) {
+        return `Duplicate parameter name '${param.name}' in plugin command '${command.id}'.`;
+      }
+      names.add(param.name);
+    }
+    return true;
+  }),
+);
+export type PluginCommandContribution = typeof PluginCommandContribution.Type;
+
 export const PluginManifest = Schema.Struct({
   apiVersion: Schema.Literal(PLUGIN_API_VERSION).pipe(
     Schema.withDecodingDefault(Effect.succeed(PLUGIN_API_VERSION)),
@@ -166,6 +319,9 @@ export const PluginManifest = Schema.Struct({
   panels: Schema.Array(PluginPanelContribution)
     .check(Schema.isMaxLength(PLUGIN_MAX_CONTRIBUTIONS_PER_PLUGIN))
     .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  commands: Schema.Array(PluginCommandContribution)
+    .check(Schema.isMaxLength(PLUGIN_MAX_CONTRIBUTIONS_PER_PLUGIN))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 }).check(
   Schema.makeFilter((manifest) => {
     const editorIds = new Set<string>();
@@ -181,6 +337,13 @@ export const PluginManifest = Schema.Struct({
         return `Duplicate plugin panel contribution id '${panel.id}'.`;
       }
       panelIds.add(panel.id);
+    }
+    const commandIds = new Set<string>();
+    for (const command of manifest.commands) {
+      if (commandIds.has(command.id)) {
+        return `Duplicate plugin command contribution id '${command.id}'.`;
+      }
+      commandIds.add(command.id);
     }
     return true;
   }),
@@ -206,6 +369,14 @@ export const PluginPanelDescriptor = Schema.Struct({
 });
 export type PluginPanelDescriptor = typeof PluginPanelDescriptor.Type;
 
+export const PluginCommandDescriptor = Schema.Struct({
+  pluginId: PluginId,
+  ...PluginCommandBaseFields,
+  baseArgs: Schema.Array(PluginCommandBaseArg).check(Schema.isMaxLength(16)),
+  timeoutMs: PluginCommandTimeoutMs,
+});
+export type PluginCommandDescriptor = typeof PluginCommandDescriptor.Type;
+
 export const PluginDescriptor = Schema.Struct({
   id: PluginId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
@@ -218,6 +389,7 @@ export const PluginDescriptor = Schema.Struct({
   csp: Schema.optionalKey(PluginCsp),
   editors: Schema.Array(PluginEditorDescriptor),
   panels: Schema.Array(PluginPanelDescriptor),
+  commands: Schema.Array(PluginCommandDescriptor),
   directoryPath: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PluginDescriptor = typeof PluginDescriptor.Type;
@@ -262,3 +434,56 @@ export const ServerSetPluginEnabledResult = Schema.Struct({
   enabled: Schema.Boolean,
 });
 export type ServerSetPluginEnabledResult = typeof ServerSetPluginEnabledResult.Type;
+
+export const PluginRunCommandParamValue = Schema.Union([
+  Schema.Boolean,
+  Schema.String,
+  Schema.Array(Schema.String),
+]);
+export type PluginRunCommandParamValue = typeof PluginRunCommandParamValue.Type;
+
+export const PluginRunCommandParams = Schema.Record(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  PluginRunCommandParamValue,
+);
+export type PluginRunCommandParams = typeof PluginRunCommandParams.Type;
+
+export const PluginRunCommandInput = Schema.Struct({
+  pluginId: PluginId,
+  commandId: PluginCommandId,
+  cwd: TrimmedNonEmptyString,
+  params: Schema.optionalKey(PluginRunCommandParams),
+});
+export type PluginRunCommandInput = typeof PluginRunCommandInput.Type;
+
+export const PluginRunCommandResult = Schema.Struct({
+  exitCode: Schema.NullOr(Schema.Int),
+  stdout: Schema.String,
+  stderr: Schema.String,
+  truncated: Schema.Boolean,
+  timedOut: Schema.Boolean,
+});
+export type PluginRunCommandResult = typeof PluginRunCommandResult.Type;
+
+export const PluginCommandErrorReason = Schema.Literals([
+  "plugin_not_found",
+  "plugin_disabled",
+  "permission_denied",
+  "command_not_found",
+  "workspace_denied",
+  "invalid_params",
+  "executable_not_found",
+  "spawn_failed",
+]);
+export type PluginCommandErrorReason = typeof PluginCommandErrorReason.Type;
+
+export class PluginCommandError extends Schema.TaggedError<PluginCommandError>()(
+  "PluginCommandError",
+  {
+    pluginId: Schema.optionalKey(PluginId),
+    commandId: Schema.optionalKey(PluginCommandId),
+    reason: PluginCommandErrorReason,
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
