@@ -17,7 +17,15 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import * as Migrator from "effect/sql/Migrator";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrationHistory,
+  checkMigrations,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
+import ProviderWarmUp from "./Migrations/177_ProviderWarmUp.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -257,6 +265,49 @@ describe("runMigrations", () => {
         SELECT payload_json FROM orchestration_events WHERE event_id = 'event-read'
       `;
       assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("renumbers legacy 174_ProviderWarmUp to 177 while running 174-176", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 173 });
+      yield* Migrator.make({})({
+        loader: Migrator.fromRecord({ "174_ProviderWarmUp": ProviderWarmUp }),
+      });
+      yield* sql`
+        UPDATE provider_warm_up_config SET prompt = 'custom warm-up' WHERE id = 1
+      `;
+      yield* sql`
+        UPDATE effect_sql_migrations SET created_at = '2026-12-21 00:00:00' WHERE migration_id = 174
+      `;
+
+      const invalid = checkMigrationHistory([
+        ...migrationManifest.filter(([id]) => id <= 173).map(([id, name]) => ({ id, name })),
+        { id: 174, name: "ProviderWarmUp" },
+        { id: 175, name: "UnexpectedLater" },
+      ]);
+      assert.include(invalid.reason ?? "", "Cannot renumber 174_ProviderWarmUp");
+
+      assert.deepStrictEqual(yield* checkMigrations(), {
+        latest: 173,
+        preview: false,
+        providerWarmUp: true,
+      });
+      assert.deepStrictEqual(yield* runMigrations(), [
+        [174, "DeletedThreadIndex"],
+        [175, "RunProviderInstanceIndex"],
+        [176, "WorkflowStepThreadIndexes"],
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(
+        yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id = 177`,
+        [{ created_at: "2026-12-21 00:00:00" }],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT prompt FROM provider_warm_up_config WHERE id = 1`, [
+        { prompt: "custom warm-up" },
+      ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

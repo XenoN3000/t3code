@@ -15,6 +15,12 @@ import {
   formatDatabaseMigrationProgress,
 } from "@t3tools/shared/databaseMigrationLog";
 import {
+  LEGACY_PROVIDER_WARM_UP_ID,
+  PROVIDER_WARM_UP_MIGRATION_ID,
+  reconciledProviderWarmUpHistory,
+  reconcileProviderWarmUpMigration,
+} from "./reconcileProviderWarmUpMigration.ts";
+import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
@@ -605,18 +611,29 @@ export function checkMigrationHistory(
   }
 
   // Preview ids move before the migrator skips everything up to the highest recorded id.
-  const history =
+  const previewHistory =
     throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded);
-  if (history === null) {
+  if (previewHistory === null) {
     return {
       reason:
         "Cannot upgrade V2 preview with unexpected later migrations. Start the build that wrote this database.",
     };
   }
-  const latest = history.at(-1)?.id ?? 0;
+  const history =
+    throughId < PROVIDER_WARM_UP_MIGRATION_ID
+      ? previewHistory
+      : reconciledProviderWarmUpHistory(previewHistory);
+  if (history === null) {
+    return {
+      reason:
+        "Cannot renumber 174_ProviderWarmUp with unexpected later migrations. Start the build that wrote this database.",
+    };
+  }
+  const providerWarmUp = history !== previewHistory;
+  const manifestCheckLatest = history.at(-1)?.id ?? 0;
   const names = new Map(history.map(({ id, name }) => [id, name]));
   for (const [id, name] of migrationManifest) {
-    if (id < FIRST_V2_MIGRATION_ID || id > latest || id > throughId) continue;
+    if (id < FIRST_V2_MIGRATION_ID || id > manifestCheckLatest || id > throughId) continue;
     const actual = names.get(id);
     if (actual !== name) {
       return {
@@ -624,7 +641,13 @@ export function checkMigrationHistory(
       };
     }
   }
-  return { history, latest, preview: history !== recorded };
+  return {
+    history,
+    // Keep latest below BUILD_MIGRATION_HEAD while renumbering is pending so startup runs migrate.
+    latest: providerWarmUp ? LEGACY_PROVIDER_WARM_UP_ID - 1 : manifestCheckLatest,
+    preview: previewHistory !== recorded,
+    providerWarmUp,
+  };
 }
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
@@ -632,7 +655,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  if (tables.length === 0) return { latest: 0, preview: false, providerWarmUp: false };
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -649,7 +672,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  return { latest: result.latest, preview: result.preview, providerWarmUp: result.providerWarmUp };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -685,19 +708,32 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    providerWarmUp,
+  } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
+  if (
+    preview ||
+    providerWarmUp ||
+    latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)
+  ) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
+  const warmUpMigrations = providerWarmUp ? yield* reconcileProviderWarmUpMigration() : [];
+  const executedThroughId = providerWarmUp ? PROVIDER_WARM_UP_MIGRATION_ID : latestRecordedId;
   const pending = migrationEntries.filter(
     ([id]) =>
-      id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
+      id > executedThroughId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
-  const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
+  const executedMigrations: Array<readonly [id: number, name: string]> = [
+    ...previewMigrations,
+    ...warmUpMigrations,
+  ];
   yield* Effect.gen(function* () {
     const prefetch =
       latestRecordedId > 0 && pending.some(([id]) => id === 139 || id === 149 || id === 153)
