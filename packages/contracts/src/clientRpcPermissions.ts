@@ -15,6 +15,13 @@ import {
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import {
+  LinkedAccountGrantDecisionInput,
+  LinkedAccountUnlinkInput,
+  PROVIDER_PORTABILITY_WS_METHODS,
+  PortabilityCommitInput,
+  PortabilityExportRequest,
+} from "./providerPortability.ts";
 import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
@@ -125,12 +132,30 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.listEligibility]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.exportArchive]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.inspectArchive]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.cancelReview]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.commitImport]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts]: AuthOrchestrationReadScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation]: AuthOrchestrationOperateScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodePortabilityExportRequest = Schema.decodeUnknownSync(PortabilityExportRequest);
+const decodePortabilityCommitInput = Schema.decodeUnknownSync(PortabilityCommitInput);
+const decodeLinkedAccountGrantDecision = Schema.decodeUnknownSync(LinkedAccountGrantDecisionInput);
+const decodeLinkedAccountUnlink = Schema.decodeUnknownSync(LinkedAccountUnlinkInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -160,6 +185,43 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (method === PROVIDER_PORTABILITY_WS_METHODS.exportArchive && input !== undefined) {
+    const payload = decodePortabilityExportRequest(input);
+    return payload.selections.some(
+      (selection) => selection.includeCredential || selection.includeSecretReferences,
+    )
+      ? [AuthProvidersManageScope, AuthAccessWriteScope]
+      : [AuthProvidersManageScope];
+  }
+  if (method === PROVIDER_PORTABILITY_WS_METHODS.commitImport && input !== undefined) {
+    const payload = decodePortabilityCommitInput(input);
+    return payload.warmUp?.enableAutomation === true || payload.warmUp?.replaceSharedPrompt === true
+      ? [AuthProvidersManageScope, AuthOrchestrationOperateScope]
+      : [AuthProvidersManageScope];
+  }
+  if (
+    method === PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff ||
+    method === PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff ||
+    method === PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant ||
+    method === PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant
+  ) {
+    return [AuthProvidersManageScope, AuthAccessWriteScope];
+  }
+  if (method === PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant) {
+    if (input === undefined) {
+      return [AuthProvidersManageScope, AuthAccessWriteScope];
+    }
+    const payload = decodeLinkedAccountGrantDecision(input);
+    return [
+      ...new Set([AuthProvidersManageScope, AuthAccessWriteScope, ...payload.approvedScopes]),
+    ];
+  }
+  if (method === PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount && input !== undefined) {
+    const payload = decodeLinkedAccountUnlink(input);
+    return payload.offline
+      ? [AuthProvidersManageScope]
+      : [AuthProvidersManageScope, AuthAccessWriteScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]
