@@ -417,10 +417,10 @@ function ProviderExportDialogBody({
                     key={instanceId}
                     className="space-y-2 rounded-lg border border-border/70 bg-card/40 p-3"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <label
                         htmlFor={accountCheckboxId}
-                        className="flex cursor-pointer items-start gap-2.5"
+                        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5"
                       >
                         <Checkbox
                           id={accountCheckboxId}
@@ -438,11 +438,11 @@ function ProviderExportDialogBody({
                             })
                           }
                         />
-                        <span className="space-y-0.5">
-                          <span className="block text-sm font-medium text-foreground">
+                        <span className="min-w-0 space-y-0.5 break-words">
+                          <span className="block truncate text-sm font-medium text-foreground">
                             {eligibility.displayName}
                           </span>
-                          <span className="block text-xs text-muted-foreground">
+                          <span className="block break-all text-xs text-muted-foreground">
                             {eligibility.driver}
                             {eligibility.identityHint?.accountEmail
                               ? ` · ${eligibility.identityHint.accountEmail}`

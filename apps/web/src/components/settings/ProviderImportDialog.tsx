@@ -659,11 +659,11 @@ function ProviderImportDialogBody({
                   key={outcome.archiveLocalId}
                   className="space-y-1 rounded-lg border border-border/70 bg-card/40 p-3 text-xs"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 truncate font-medium text-foreground">
                       {outcome.displayName ?? outcome.archiveLocalId} ({outcome.driver})
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       <Badge variant="outline" size="sm">
                         {resolveNow(OUTCOME_STATUS_LABELS[outcome.status])}
                       </Badge>

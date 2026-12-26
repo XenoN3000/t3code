@@ -239,25 +239,27 @@ function ProviderHandoffDialogBody({
             <Label htmlFor={destId}>
               <T>Destination environment</T>
             </Label>
-            <div className="flex items-center gap-2">
-              <Select
-                value={destinationEnvironmentId ?? ""}
-                onValueChange={(value) =>
-                  setDestinationEnvironmentId(value ? (value as EnvironmentId) : null)
-                }
-                disabled={isBusy || handoffState.phase === "completed"}
-              >
-                <SelectTrigger id={destId}>
-                  <SelectValue placeholder={gt`Choose destination environment`} />
-                </SelectTrigger>
-                <SelectContent>
-                  {destinationOptions.map((env) => (
-                    <SelectItem key={env.environmentId} value={env.environmentId}>
-                      {env.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <Select
+                  value={destinationEnvironmentId ?? ""}
+                  onValueChange={(value) =>
+                    setDestinationEnvironmentId(value ? (value as EnvironmentId) : null)
+                  }
+                  disabled={isBusy || handoffState.phase === "completed"}
+                >
+                  <SelectTrigger id={destId}>
+                    <SelectValue placeholder={gt`Choose destination environment`} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {destinationOptions.map((env) => (
+                      <SelectItem key={env.environmentId} value={env.environmentId}>
+                        {env.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               {review === null && destinationEnvironmentId ? (
                 <Button
                   size="sm"
@@ -284,8 +286,10 @@ function ProviderHandoffDialogBody({
 
         {review ? (
           <div className="space-y-3 rounded-lg border border-border/70 bg-card/40 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium text-foreground">{destinationLabel}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                {destinationLabel}
+              </span>
               <Badge variant="outline" size="sm">
                 <T>Ready to transfer</T>
               </Badge>

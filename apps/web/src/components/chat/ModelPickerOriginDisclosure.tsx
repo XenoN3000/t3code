@@ -135,7 +135,7 @@ export function ModelPickerOriginDisclosure({
           {!location.available && location.unavailableReason ? (
             <div className="flex items-start gap-1.5 rounded border border-warning/40 bg-warning/10 px-2 py-1 text-warning-foreground">
               <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-              <div className="space-y-0.5">
+              <div className="min-w-0 space-y-0.5 break-words">
                 <p>{location.unavailableReason}</p>
                 {location.alternatives.length > 0 ? (
                   <p className="text-2xs text-muted-foreground">
