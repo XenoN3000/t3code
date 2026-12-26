@@ -76,6 +76,7 @@ export const PORTABILITY_RPC_REQUIRED_SCOPES = {
 
 export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_WS_RPC_SCOPES,
+  ...PORTABILITY_RPC_REQUIRED_SCOPES,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,

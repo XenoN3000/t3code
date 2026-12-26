@@ -1688,6 +1688,14 @@ export const layerPortabilityToolkit = servedToolkitRegistration(
   PortabilityHandlers.layer,
 ).pipe(Layer.provide(AutomationPortabilityService.layer));
 
+export const layerFlaggedPortabilityToolkit = Layer.unwrap(
+  Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
+    Option.exists(flags, ({ providerPortability }) => providerPortability)
+      ? layerPortabilityToolkit
+      : Layer.empty,
+  ),
+);
+
 const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
 );
@@ -1788,6 +1796,7 @@ export const layerTools = Layer.mergeAll(
   layerEnvironmentToolkit,
   layerThemeToolkit,
   layerHomeWidgetToolkit,
+  layerFlaggedPortabilityToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
