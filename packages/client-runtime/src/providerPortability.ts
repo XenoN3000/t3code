@@ -59,10 +59,12 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "./connection/registry.ts";
+import type { EnvironmentRpcInput, EnvironmentRpcSuccess } from "./rpc/client.ts";
 import { createCommandPermissions } from "./state/commandPermissions.ts";
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 import {
   createEnvironmentCommand,
+  createEnvironmentRpcCommand,
   type AtomCommandConcurrency,
   type AtomCommandScheduler,
 } from "./state/runtime.ts";
@@ -740,7 +742,7 @@ export interface PortabilityEnvironmentCommandsTransport<E = unknown> {
   readonly requestLinkedGrant: (
     input: LinkedAccountGrantRequestInput,
     environmentId: EnvironmentId,
-  ) => Effect.Effect<LinkedProviderAccountGrant, E>;
+  ) => Effect.Effect<ReadonlyArray<LinkedProviderAccountGrant>, E>;
   readonly decideLinkedGrant: (
     input: LinkedAccountGrantDecisionInput,
     environmentId: EnvironmentId,
@@ -757,10 +759,124 @@ export interface PortabilityEnvironmentCommandsTransport<E = unknown> {
     input: {
       readonly grantId: LinkedProviderAccountReference["grantId"];
       readonly selectedMode: LinkedExecutionMode;
-      readonly projectId?: ProjectId | undefined;
+      readonly projectId?: ProjectId;
     },
     environmentId: EnvironmentId,
   ) => Effect.Effect<LinkedExecutionLocationDisclosure, E>;
+}
+
+export type PortabilityTransportRpcTag = Exclude<
+  PortabilityRpcMethod,
+  typeof PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun
+>;
+
+function makePortabilityRpcTransportMethod<R, ER, E, TTag extends PortabilityTransportRpcTag>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, ER>,
+  registry: AtomRegistry.AtomRegistry,
+  tag: TTag,
+  mapError: (cause: unknown, method: TTag, environmentId: EnvironmentId) => E,
+) {
+  const rpcCommand = createEnvironmentRpcCommand(runtime, {
+    label: PORTABILITY_COMMAND_DESCRIPTORS[tag].label,
+    tag,
+  });
+  return (
+    input: EnvironmentRpcInput<TTag>,
+    environmentId: EnvironmentId,
+  ): Effect.Effect<EnvironmentRpcSuccess<TTag>, E> =>
+    rpcCommand
+      .run(registry, { environmentId, input })
+      .pipe(Effect.mapError((cause) => mapError(cause, tag, environmentId)));
+}
+
+/**
+ * Strongly-typed RPC transport over `WsRpcProtocolClient` for client apps.
+ */
+export function createPortabilityRpcTransport<R, ER, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, ER>,
+  registry: AtomRegistry.AtomRegistry,
+  mapError: (cause: unknown, method: PortabilityTransportRpcTag, environmentId: EnvironmentId) => E,
+): PortabilityEnvironmentCommandsTransport<E> {
+  return {
+    listEligibility: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.listEligibility,
+      mapError,
+    ),
+    exportArchive: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.exportArchive,
+      mapError,
+    ),
+    inspectArchive: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.inspectArchive,
+      mapError,
+    ),
+    cancelReview: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.cancelReview,
+      mapError,
+    ),
+    commitImport: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.commitImport,
+      mapError,
+    ),
+    prepareHandoff: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff,
+      mapError,
+    ),
+    confirmHandoff: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff,
+      mapError,
+    ),
+    listLinkedAccounts: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts,
+      mapError,
+    ),
+    requestLinkedGrant: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant,
+      mapError,
+    ),
+    decideLinkedGrant: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant,
+      mapError,
+    ),
+    revokeLinkedGrant: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant,
+      mapError,
+    ),
+    unlinkLinkedAccount: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount,
+      mapError,
+    ),
+    discloseExecutionLocation: makePortabilityRpcTransportMethod(
+      runtime,
+      registry,
+      PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation,
+      mapError,
+    ),
+  };
 }
 
 /**
@@ -874,7 +990,7 @@ export function createPortabilityEnvironmentCommands<R, ER, E>(
         input: {
           readonly grantId: LinkedProviderAccountReference["grantId"];
           readonly selectedMode: LinkedExecutionMode;
-          readonly projectId?: ProjectId | undefined;
+          readonly projectId?: ProjectId;
         },
         _registry,
         environmentId,

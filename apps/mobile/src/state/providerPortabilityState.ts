@@ -12,19 +12,15 @@ import type {
   LinkedProviderAccountReference,
   PortabilityExportStatusResult,
 } from "@t3tools/contracts/providerPortability";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
 
-export interface FeatureFlagsLike {
-  readonly featureFlags?: unknown;
-}
+export type FeatureFlagsLike = Pick<ServerConfig, "featureFlags">;
 
 export function isProviderPortabilityEnabled(config: FeatureFlagsLike | null | undefined): boolean {
-  return (
-    (config?.featureFlags as { readonly providerPortability?: boolean } | undefined)
-      ?.providerPortability === true
-  );
+  return config?.featureFlags?.providerPortability === true;
 }
 
 export function asExportStatusResult(value: unknown): PortabilityExportStatusResult | null {

@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
-import { EnvironmentRegistry, EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
+import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   createPortabilityEnvironmentCommands,
+  createPortabilityRpcTransport,
   type PortabilityEnvironmentCommandsTransport,
-  type PortabilityRpcMethod,
+  type PortabilityTransportRpcTag,
   type ReconcileLinkedAccountsResult,
 } from "@t3tools/client-runtime/provider-portability";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -85,99 +86,42 @@ export class PortabilityRpcError extends Schema.TaggedError<PortabilityRpcError>
 
 const isPortabilityRpcError = Schema.is(PortabilityRpcError);
 
-type DynamicRpcMethod = (input: unknown) => Effect.Effect<unknown, PortabilityRpcError>;
-
-const invokePortabilityRpc = Effect.fn("nitro.providerPortability.invokeRpc")(function* <A>(
-  method: PortabilityRpcMethod,
-  input: unknown,
+function mapPortabilityRpcError(
+  cause: unknown,
+  method: PortabilityTransportRpcTag,
   environmentId: EnvironmentId,
-  decode?: (raw: unknown) => A,
-): Effect.fn.Return<A, PortabilityRpcError> {
-  const maybeRegistry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
-  if (Option.isNone(maybeRegistry)) {
-    return yield* new PortabilityRpcError({
-      environmentId,
-      method,
-      message: mNow(msg("This environment is not connected.")),
-    });
-  }
-  return yield* maybeRegistry.value
-    .run(
-      environmentId,
-      Effect.gen(function* () {
-        const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        const maybeSession = yield* SubscriptionRef.get(supervisor.session);
-        if (Option.isNone(maybeSession)) {
-          return yield* new PortabilityRpcError({
-            environmentId,
-            method,
-            message: mNow(msg("This environment is not connected.")),
-          });
-        }
-        const clientMethods = maybeSession.value.client as unknown as Readonly<
-          Record<string, DynamicRpcMethod | undefined>
-        >;
-        const fn = clientMethods[method];
-        if (typeof fn !== "function") {
-          return yield* new PortabilityRpcError({
-            environmentId,
-            method,
-            message: mNow(msg("This environment does not support provider account portability.")),
-          });
-        }
-        const raw = yield* fn(input);
-        return decode ? decode(raw) : (raw as A);
-      }),
-    )
-    .pipe(
-      Effect.mapError((cause) =>
-        isPortabilityRpcError(cause)
-          ? cause
-          : new PortabilityRpcError({
-              environmentId,
-              method,
-              message: cause instanceof Error ? cause.message : String(cause),
-              cause,
-            }),
-      ),
-    );
-});
+): PortabilityRpcError {
+  return isPortabilityRpcError(cause)
+    ? cause
+    : new PortabilityRpcError({
+        environmentId,
+        method,
+        message: cause instanceof Error ? cause.message : String(cause),
+        cause,
+      });
+}
+
+const basePortabilityTransport = createPortabilityRpcTransport(
+  connectionAtomRuntime,
+  appAtomRegistry,
+  mapPortabilityRpcError,
+);
 
 const portabilityTransport: PortabilityEnvironmentCommandsTransport<PortabilityRpcError> = {
-  listEligibility: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.listEligibility, input, environmentId),
+  ...basePortabilityTransport,
   exportArchive: (input, environmentId) =>
-    invokePortabilityRpc(
-      PROVIDER_PORTABILITY_WS_METHODS.exportArchive,
-      input,
-      environmentId,
-      decodeExportStatus,
-    ),
-  inspectArchive: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.inspectArchive, input, environmentId),
-  cancelReview: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.cancelReview, input, environmentId),
-  commitImport: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.commitImport, input, environmentId),
-  prepareHandoff: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff, input, environmentId),
-  confirmHandoff: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff, input, environmentId),
-  listLinkedAccounts: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts, input, environmentId),
-  requestLinkedGrant: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant, input, environmentId),
-  decideLinkedGrant: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant, input, environmentId),
-  revokeLinkedGrant: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant, input, environmentId),
-  unlinkLinkedAccount: (input, environmentId) =>
-    invokePortabilityRpc(PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount, input, environmentId),
-  discloseExecutionLocation: (input, environmentId) =>
-    invokePortabilityRpc(
-      PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation,
-      input,
-      environmentId,
+    basePortabilityTransport.exportArchive(input, environmentId).pipe(
+      Effect.flatMap((raw) =>
+        Effect.try({
+          try: () => decodeExportStatus(raw),
+          catch: (cause) =>
+            mapPortabilityRpcError(
+              cause,
+              PROVIDER_PORTABILITY_WS_METHODS.exportArchive,
+              environmentId,
+            ),
+        }),
+      ),
     ),
 };
 
