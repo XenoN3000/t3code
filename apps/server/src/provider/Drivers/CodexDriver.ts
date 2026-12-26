@@ -1,6 +1,15 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
+import {
+  PortabilityError,
+  type PortabilitySourceImpactDisclosure,
+} from "@t3tools/contracts/providerPortability";
 import { CodexSettings } from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -56,6 +65,12 @@ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managed
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type {
+  ProviderDriverPortability,
+  ProviderPortabilityMethodDeclaration,
+  ProviderPortabilityTransferInput,
+  ProviderPortabilityValidationResult,
+} from "@t3tools/provider-core/server/portability";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import {
   mergeProviderInstanceEnvironment,
@@ -87,12 +102,263 @@ import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { SECRET_REDACTED } from "../../settingsSecrets.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
+const CODEX_API_KEY_ENV_VAR = ProviderInstanceEnvironmentVariableName.make("OPENAI_API_KEY");
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
+
+type ExplicitCodexApiKeyLookup =
+  | { readonly status: "literal"; readonly value: string }
+  | { readonly status: "vault_reference" }
+  | { readonly status: "redacted" }
+  | { readonly status: "missing" };
+
+function inspectExplicitCodexApiKey(
+  environment: ProviderInstanceEnvironment | undefined,
+): ExplicitCodexApiKeyLookup {
+  const variable = environment?.findLast((entry) => entry.name === CODEX_API_KEY_ENV_VAR);
+  if (!variable) return { status: "missing" };
+  if (isSecretReference(variable.value)) return { status: "vault_reference" };
+  if (
+    variable.valueRedacted === true ||
+    variable.value === SECRET_REDACTED ||
+    variable.value.includes(SECRET_REDACTED)
+  ) {
+    return { status: "redacted" };
+  }
+  const trimmed = variable.value.trim();
+  return trimmed.length > 0 ? { status: "literal", value: trimmed } : { status: "missing" };
+}
+
+function makeManagedChatGptProfileMethod(
+  methodId: string,
+  label: string,
+): ProviderPortabilityMethodDeclaration<CodexSettings> {
+  return {
+    methodId,
+    label,
+    credentialOwner: "t3",
+    credentialExportable: false,
+    singleOwnerTransferSupported: true,
+    executionModes: ["host"],
+    disposition: "single_owner_handoff",
+    reasons: [
+      {
+        code: "single_owner_exchange_only",
+        message:
+          "T3 ChatGPT profiles hold exclusive rotating refresh sessions that must never enter a reusable archive; use single-owner handoff instead.",
+        severity: "info",
+      },
+      {
+        code: "concurrent_oauth_prohibited",
+        message:
+          "Rotating ChatGPT refresh sessions require a single owning environment for token renewal.",
+        severity: "info",
+      },
+    ],
+    fallbackAlternatives: [
+      { kind: "single_owner_handoff", label: "Transfer via single-owner ChatGPT handoff" },
+      {
+        kind: "link_account",
+        label: "Link host ChatGPT profile",
+        supportedExecutionModes: ["host"],
+      },
+      { kind: "config_only_import", label: "Export safe configuration only" },
+    ],
+    prepareSingleOwnerTransfer: Effect.fn("CodexDriver.prepareSingleOwnerTransfer")(function* (
+      input: ProviderPortabilityTransferInput<CodexSettings>,
+    ) {
+      if (input.config.setupMode !== "managed") {
+        return yield* new PortabilityError({
+          reason: "unsupported_mode",
+          message:
+            "Single-owner handoff is only supported for T3-managed ChatGPT profiles; Codex CLI logins are owned externally by codex.",
+          retryable: false,
+        });
+      }
+      return {
+        impactKind: "source_unchanged_fresh_signin",
+        summary:
+          "Performs a fresh ChatGPT sign-in in a temporary store without altering the source session; the destination imports and owns the rotating refresh session.",
+        sourceInstanceId: input.sourceInstanceId,
+        sourceEnvironmentId: input.sourceEnvironmentId,
+        requiresSourceReauthAfterTransfer: false,
+      } satisfies PortabilitySourceImpactDisclosure;
+    }),
+  };
+}
+
+export const CodexPortability: ProviderDriverPortability<CodexSettings> = {
+  disposition: "config_only",
+  allowedConfigKeys: ["setupMode", "customModels"],
+  allowedOptionKeys: ["reasoningEffort", "serviceTier", "cyberAccessProgram"],
+  reasons: [
+    {
+      code: "provider_external_login",
+      message:
+        "Codex CLI accounts are owned by codex, T3 ChatGPT profiles use single-owner handoff, and only explicit instance-scoped OPENAI_API_KEY values are reusable.",
+      severity: "info",
+    },
+  ],
+  fallbackAlternatives: [
+    { kind: "config_only_import", label: "Export safe configuration only" },
+    { kind: "sign_in", label: "Sign in on destination" },
+  ],
+  methods: [
+    {
+      methodId: "apiKey",
+      label: "OpenAI API key (instance-scoped)",
+      credentialOwner: "t3",
+      credentialExportable: true,
+      singleOwnerTransferSupported: false,
+      executionModes: ["host"],
+      disposition: "independent_reusable",
+      allowedExportEnvVarNames: [CODEX_API_KEY_ENV_VAR],
+      reasons: [
+        {
+          code: "reusable_credential_supported",
+          message:
+            "Explicit instance-scoped OPENAI_API_KEY credentials are reusable across hosts; ambient environment variables and Codex CLI auth.json logins are excluded.",
+          severity: "info",
+        },
+      ],
+      fallbackAlternatives: [
+        { kind: "bind_secret_reference", label: "Bind secret reference on destination" },
+        { kind: "config_only_import", label: "Export safe configuration only" },
+      ],
+      validatePassive: (input): Effect.Effect<ProviderPortabilityValidationResult> => {
+        if (input.config.setupMode === "managed") {
+          return Effect.succeed({
+            status: "invalid",
+            reasons: [
+              {
+                code: "policy_restricted",
+                message:
+                  "Managed Codex instances strip OPENAI_API_KEY and authenticate via T3 ChatGPT profiles instead.",
+                severity: "warning",
+              },
+            ],
+          });
+        }
+        const lookup = inspectExplicitCodexApiKey(input.environment);
+        switch (lookup.status) {
+          case "literal":
+            return Effect.succeed({ status: "valid" });
+          case "vault_reference":
+            return Effect.succeed({
+              status: "unverified",
+              reasons: [
+                {
+                  code: "vault_reference_unresolved",
+                  message: "OPENAI_API_KEY is configured as an external secret reference.",
+                  severity: "info",
+                },
+              ],
+            });
+          case "redacted":
+            return Effect.succeed({
+              status: "unverified",
+              reasons: [
+                {
+                  code: "credential_unverified",
+                  message: "Explicit OPENAI_API_KEY value is redacted in the current view.",
+                  severity: "warning",
+                },
+              ],
+            });
+          case "missing":
+            return Effect.succeed({
+              status: "missing",
+              reasons: [
+                {
+                  code: "ambient_credential_excluded",
+                  message:
+                    "No explicit instance-scoped OPENAI_API_KEY is configured; ambient environment variables and Codex CLI auth.json keys are excluded.",
+                  severity: "warning",
+                },
+              ],
+            });
+        }
+      },
+      readEligibleCredential: Effect.fn("CodexDriver.readEligibleCredential")(function* (input) {
+        if (input.config.setupMode === "managed") {
+          return yield* new PortabilityError({
+            reason: "unsupported_mode",
+            message: "Managed Codex instances do not support reusable API key export.",
+            retryable: false,
+          });
+        }
+        const lookup = inspectExplicitCodexApiKey(input.environment);
+        if (lookup.status !== "literal") {
+          return null;
+        }
+        return {
+          kind: "reusable_secret" as const,
+          fields: { [CODEX_API_KEY_ENV_VAR]: lookup.value },
+        };
+      }),
+      applyRestoredCredential: Effect.fn("CodexDriver.applyRestoredCredential")(function* (input) {
+        if (input.config.setupMode === "managed") {
+          return yield* new PortabilityError({
+            reason: "unsupported_mode",
+            message: "Cannot apply an API key credential to a T3-managed Codex instance.",
+            retryable: false,
+          });
+        }
+        if (input.credential.kind !== "reusable_secret") {
+          return {};
+        }
+        const rawKey =
+          input.credential.fields[CODEX_API_KEY_ENV_VAR] ??
+          input.credential.fields.apiKey ??
+          input.credential.fields.t3Credential;
+        const trimmed = typeof rawKey === "string" ? rawKey.trim() : "";
+        if (trimmed.length === 0 || trimmed.includes(SECRET_REDACTED)) {
+          return yield* new PortabilityError({
+            reason: "invalid_archive",
+            message: "Restored Codex credential is missing a usable API key.",
+            retryable: false,
+          });
+        }
+        return {
+          environment: [{ name: CODEX_API_KEY_ENV_VAR, value: trimmed, sensitive: true }],
+        };
+      }),
+    },
+    {
+      methodId: "cli-login",
+      label: "Codex CLI account",
+      credentialOwner: "provider",
+      credentialExportable: false,
+      singleOwnerTransferSupported: false,
+      executionModes: ["host"],
+      disposition: "external_sign_in_required",
+      reasons: [
+        {
+          code: "provider_external_login",
+          message:
+            "Codex CLI login is owned by codex in its auth.json home; credentials are never copied across hosts.",
+          severity: "info",
+        },
+      ],
+      fallbackAlternatives: [
+        { kind: "sign_in", label: "Sign in with Codex CLI on destination" },
+        {
+          kind: "link_account",
+          label: "Link host Codex CLI account",
+          supportedExecutionModes: ["host"],
+        },
+        { kind: "config_only_import", label: "Export safe configuration only" },
+      ],
+    },
+    makeManagedChatGptProfileMethod("chatgpt", "Sign in with ChatGPT"),
+    makeManagedChatGptProfileMethod("chatgpt-change-account", "Use a different ChatGPT account"),
+  ],
+};
 
 function codexStandaloneHome(commandPath: string): string | null {
   // Slash replacement preserves indices; Unicode lowercasing can change the path length.
@@ -206,6 +472,7 @@ export const CodexDriver: ProviderDriver<
   configSchema: CodexSettings,
   defaultConfig: (): CodexSettings => decodeCodexSettings({}),
   usage: codexUsageReader,
+  portability: CodexPortability,
   create: Effect.fn("CodexDriver.create")(function* ({
     instanceId,
     displayName,
