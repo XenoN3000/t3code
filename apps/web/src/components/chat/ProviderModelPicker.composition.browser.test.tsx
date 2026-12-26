@@ -1,5 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  LinkedAccountGrantId,
+  type LinkedProviderAccountReference,
+} from "@t3tools/contracts/providerPortability";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
@@ -138,4 +143,80 @@ it("locks background scroll on the owning pop-out window instead of the main win
   );
   expect(wheel(popout.document.body)).toBe(false);
   expect(popout.document.body.style.overflow).toBe("");
+});
+
+it("discloses linked account origin, execution modes, and host-offline unavailability", async () => {
+  const envConsumer = EnvironmentId.make("env-laptop");
+  const envHost = EnvironmentId.make("env-studio");
+  const linkedId = ProviderInstanceId.make("linked-claude");
+  const onSelect = vi.fn();
+
+  const linkedReference: LinkedProviderAccountReference = {
+    grantId: LinkedAccountGrantId.make("grant-linked-1"),
+    hostEnvironmentId: envHost,
+    hostLabel: "Studio Mac",
+    hostInstanceId: ProviderInstanceId.make("claude"),
+    consumerInstanceId: linkedId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    displayName: "Claude (Studio)",
+    accountHint: "dev@example.com",
+    bindingGeneration: 1,
+    allowedExecutionModes: ["host", "local_host_auth"],
+    preferredExecutionMode: "host",
+    status: "active",
+  };
+
+  function LinkedPicker({ hostOnline }: { readonly hostOnline: boolean }) {
+    return (
+      <ProviderModelPicker
+        environmentId={envConsumer}
+        environmentLabel="Laptop"
+        portabilityEnabled
+        linkedReferences={[linkedReference]}
+        onlineHostIds={hostOnline ? new Set([envHost]) : new Set()}
+        activeInstanceId={linkedId}
+        model="claude-sonnet-4"
+        lockedProvider={null}
+        instanceEntries={deriveProviderInstanceEntries([
+          {
+            instanceId: linkedId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          },
+        ])}
+        keybindings={[]}
+        modelOptionsByInstance={
+          new Map([[linkedId, [{ slug: "claude-sonnet-4", name: "Claude Sonnet 4" }]]])
+        }
+        triggerAriaLabel="Choose linked model"
+        onInstanceModelChange={onSelect}
+      />
+    );
+  }
+
+  await using screen = await render(<LinkedPicker hostOnline />);
+  await expect.element(page.getByText("Linked from Studio Mac").first()).toBeVisible();
+  await page.getByRole("button", { name: /Choose linked model/ }).click();
+
+  await expect.element(page.getByText(/Checkout on Studio Mac/)).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Local + Host Auth" }));
+  await expect.element(page.getByText(/Checkout on Laptop/)).toBeVisible();
+  await expect.element(page.getByText(/without copying credentials/)).toBeVisible();
+
+  await screen.rerender(<LinkedPicker hostOnline={false} />);
+  await expect
+    .element(page.getByText(/Studio Mac is unreachable|Studio Mac is offline/).first())
+    .toBeVisible();
+  const option = page.getByRole("option", { name: /Claude Sonnet 4/ });
+  await expect.element(option).toHaveAttribute("aria-disabled", "true");
+  await option.click({ force: true });
+  expect(onSelect).not.toHaveBeenCalled();
 });

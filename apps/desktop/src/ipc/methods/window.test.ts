@@ -39,8 +39,10 @@ import {
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
   pickFolder,
+  pickProviderAccountsFile,
   probeRemoteEditors,
   readMedia,
+  saveFile,
   setPluginEditors,
   syncHtmlFullscreen,
   toLocalBackendPath,
@@ -553,3 +555,119 @@ it.effect("probeRemoteEditors includes registered plugin editors with a remoteSc
     assert.include(editors, "rscode");
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, ElectronShell.layer))),
 );
+
+describe("saveFile and pickProviderAccountsFile", () => {
+  it.effect("saves encrypted archive with sanitized basename and returns null on cancel", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-save-accounts-" });
+      const chosenTarget = path.join(tempDir, "exported-accounts");
+      const saveDialogInputs: Array<{
+        defaultPath: Option.Option<string>;
+        filters: readonly Electron.FileFilter[];
+      }> = [];
+
+      const runSave = (
+        input: { readonly defaultFileName?: string; readonly bytes: Uint8Array },
+        dialogResult: Option.Option<string>,
+      ) =>
+        saveFile.handler(input).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              Layer.succeed(HostProcess.HomeDirectory, tempDir),
+              Layer.mock(ElectronWindow.ElectronWindow)({
+                focusedMainOrFirst: Effect.succeedNone,
+              }),
+              Layer.mock(ElectronDialog.ElectronDialog)({
+                saveFile: (dialogInput) => {
+                  saveDialogInputs.push({
+                    defaultPath: dialogInput.defaultPath,
+                    filters: dialogInput.filters,
+                  });
+                  return Effect.succeed(dialogResult);
+                },
+              }),
+            ),
+          ),
+        );
+
+      const bytes = new Uint8Array([1, 2, 3, 4]);
+      const saved = yield* runSave(
+        { defaultFileName: "../../secret/work-accounts", bytes },
+        Option.some(chosenTarget),
+      );
+      assert.deepEqual(saved, { name: "exported-accounts.t3accounts" });
+      assert.strictEqual(
+        Option.getOrUndefined(saveDialogInputs[0]!.defaultPath),
+        path.join(tempDir, "work-accounts.t3accounts"),
+      );
+      assert.deepEqual(saveDialogInputs[0]!.filters, [
+        { name: "T3 Accounts Archive", extensions: ["t3accounts"] },
+      ]);
+      assert.deepEqual(
+        yield* fs.readFile(path.join(tempDir, "exported-accounts.t3accounts")),
+        bytes,
+      );
+
+      const canceled = yield* runSave({ bytes }, Option.none());
+      assert.isNull(canceled);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rejects saveFile and pickProviderAccountsFile over 8 MiB", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pick-accounts-" });
+      const validFile = path.join(tempDir, "bundle.t3accounts");
+      const oversizedFile = path.join(tempDir, "too-big.t3accounts");
+      const validBytes = new Uint8Array([9, 8, 7]);
+      yield* fs.writeFile(validFile, validBytes);
+      yield* fs.writeFile(oversizedFile, new Uint8Array(8 * 1024 * 1024 + 1));
+
+      const runPick = (pickedPaths: readonly string[]) =>
+        pickProviderAccountsFile.handler(undefined).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              Layer.mock(ElectronWindow.ElectronWindow)({
+                focusedMainOrFirst: Effect.succeedNone,
+              }),
+              Layer.mock(ElectronDialog.ElectronDialog)({
+                pickFiles: () => Effect.succeed(pickedPaths),
+              }),
+            ),
+          ),
+        );
+
+      assert.deepEqual(yield* runPick([validFile]), {
+        name: "bundle.t3accounts",
+        bytes: validBytes,
+      });
+      assert.isNull(yield* runPick([]));
+
+      const oversizedPickExit = yield* Effect.exit(runPick([oversizedFile]));
+      assert.strictEqual(oversizedPickExit._tag, "Failure");
+
+      const oversizedSaveExit = yield* Effect.exit(
+        saveFile.handler({ bytes: new Uint8Array(8 * 1024 * 1024 + 1) }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              Layer.succeed(HostProcess.HomeDirectory, tempDir),
+              Layer.mock(ElectronWindow.ElectronWindow)({
+                focusedMainOrFirst: Effect.succeedNone,
+              }),
+              Layer.mock(ElectronDialog.ElectronDialog)({
+                saveFile: () => Effect.die("dialog should not open for oversized bytes"),
+              }),
+            ),
+          ),
+        ),
+      );
+      assert.strictEqual(oversizedSaveExit._tag, "Failure");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});

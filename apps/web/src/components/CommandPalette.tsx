@@ -68,6 +68,7 @@ import {
   BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
+  DownloadIcon,
   GiftIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -77,6 +78,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  Link2Icon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -90,6 +92,7 @@ import {
   SquareArrowOutUpRightIcon,
   SquarePenIcon,
   TextSearchIcon,
+  UploadIcon,
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -139,6 +142,11 @@ import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesys
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
+import { portabilityCommands, requestPortabilityDialogIntent } from "../state/providerPortability";
+import {
+  formatPortabilityShortcutLabel,
+  resolvePortabilityShortcutTargetEnvironmentId,
+} from "../shortcuts/providerPortabilityCommands";
 import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
@@ -675,6 +683,29 @@ function OpenCommandPaletteDialog(props: {
       )
     : null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const portabilityTargetEnvironmentId = resolvePortabilityShortcutTargetEnvironmentId(
+    activeThread?.environmentId ?? activeDraftThread?.environmentId ?? primaryEnvironmentId,
+    environments.map((environment) => ({
+      environmentId: environment.environmentId,
+      connected: environment.connection.phase === "connected",
+      serverConfig: environment.serverConfig,
+    })),
+  );
+  const canExportProviderAccounts = useAtomValue(
+    portabilityCommands.exportArchive.permissionAtom(portabilityTargetEnvironmentId),
+  );
+  const canInspectProviderAccounts = useAtomValue(
+    portabilityCommands.inspectArchive.permissionAtom(portabilityTargetEnvironmentId),
+  );
+  const canCommitProviderAccounts = useAtomValue(
+    portabilityCommands.commitImport.permissionAtom(portabilityTargetEnvironmentId),
+  );
+  const canRequestLinkedProviderAccount = useAtomValue(
+    portabilityCommands.requestLinkedGrant.permissionAtom(portabilityTargetEnvironmentId),
+  );
+  const canDecideLinkedProviderAccount = useAtomValue(
+    portabilityCommands.decideLinkedGrant.permissionAtom(portabilityTargetEnvironmentId),
+  );
   const activeThreadHasSubagents = useThreadHasSubagents(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
@@ -2355,6 +2386,60 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/settings" });
     },
   });
+
+  if (portabilityTargetEnvironmentId !== null) {
+    if (canExportProviderAccounts) {
+      actionItems.push({
+        kind: "action",
+        value: "action:provider-portability:export",
+        searchTerms: ["export", "provider", "accounts", "backup", "t3accounts", "archive"],
+        title: gt`Export provider accounts`,
+        icon: <DownloadIcon className={ITEM_ICON_CLASS} />,
+        shortcutLabel: formatPortabilityShortcutLabel("export"),
+        run: async () => {
+          requestPortabilityDialogIntent("export", portabilityTargetEnvironmentId);
+          await navigate({
+            to: "/settings/providers",
+            search: { environmentId: portabilityTargetEnvironmentId },
+          });
+        },
+      });
+    }
+    if (canInspectProviderAccounts && canCommitProviderAccounts) {
+      actionItems.push({
+        kind: "action",
+        value: "action:provider-portability:import",
+        searchTerms: ["import", "provider", "accounts", "restore", "t3accounts", "archive"],
+        title: gt`Import provider accounts`,
+        icon: <UploadIcon className={ITEM_ICON_CLASS} />,
+        shortcutLabel: formatPortabilityShortcutLabel("import"),
+        run: async () => {
+          requestPortabilityDialogIntent("import", portabilityTargetEnvironmentId);
+          await navigate({
+            to: "/settings/providers",
+            search: { environmentId: portabilityTargetEnvironmentId },
+          });
+        },
+      });
+    }
+    if (canRequestLinkedProviderAccount || canDecideLinkedProviderAccount) {
+      actionItems.push({
+        kind: "action",
+        value: "action:provider-portability:link",
+        searchTerms: ["link", "provider", "accounts", "host", "grant", "delegated"],
+        title: gt`Link provider accounts`,
+        icon: <Link2Icon className={ITEM_ICON_CLASS} />,
+        shortcutLabel: formatPortabilityShortcutLabel("link"),
+        run: async () => {
+          requestPortabilityDialogIntent("link", portabilityTargetEnvironmentId);
+          await navigate({
+            to: "/settings/providers",
+            search: { environmentId: portabilityTargetEnvironmentId },
+          });
+        },
+      });
+    }
+  }
 
   // Every group, so an archived project's thread still opens its own settings.
   const currentProjectGroup =

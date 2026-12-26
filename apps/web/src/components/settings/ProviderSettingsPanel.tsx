@@ -73,7 +73,7 @@ import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { InfoIcon, PlusIcon } from "lucide-react";
+import { InfoIcon, PlusIcon, DownloadIcon, UploadIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
 import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
 
@@ -115,6 +115,16 @@ import {
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { LinkedProviderAccountsSection } from "./LinkedProviderAccountsSection";
+import { ProviderExportDialog } from "./ProviderExportDialog";
+import { ProviderHandoffDialog } from "./ProviderHandoffDialog";
+import { ProviderImportDialog } from "./ProviderImportDialog";
+import {
+  clearPortabilityDialogIntent,
+  portabilityCommands,
+  providerPortabilityUiIntentAtom,
+  useProviderPortabilityEnabled,
+} from "../../state/providerPortability";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
@@ -399,6 +409,40 @@ export function EnvironmentProviderSettings({
   });
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [handoffTarget, setHandoffTarget] = useState<{
+    readonly instanceId: ProviderInstanceId;
+    readonly driver: ProviderDriverKind;
+    readonly authMethodId: string;
+  } | null>(null);
+  const [handledIntentAt, setHandledIntentAt] = useState<number | null>(null);
+  const portabilityEnabled = useProviderPortabilityEnabled(environmentId);
+  const canExportPortability = useAtomValue(
+    portabilityCommands.exportArchive.permissionAtom(environmentId),
+  );
+  const canImportPortability = useAtomValue(
+    portabilityCommands.commitImport.permissionAtom(environmentId),
+  );
+  const portabilityUiIntent = useAtomValue(providerPortabilityUiIntentAtom);
+  const intentMatchesEnvironment =
+    portabilityEnabled &&
+    portabilityUiIntent !== null &&
+    portabilityUiIntent.requestedAt !== handledIntentAt &&
+    (portabilityUiIntent.environmentId === undefined ||
+      portabilityUiIntent.environmentId === environmentId);
+  const effectiveExportOpen =
+    portabilityEnabled &&
+    (exportDialogOpen || (intentMatchesEnvironment && portabilityUiIntent?.dialog === "export"));
+  const effectiveImportOpen =
+    portabilityEnabled &&
+    !readOnly &&
+    (importDialogOpen || (intentMatchesEnvironment && portabilityUiIntent?.dialog === "import"));
+  const autoOpenLinkRequest =
+    portabilityEnabled &&
+    !readOnly &&
+    intentMatchesEnvironment &&
+    portabilityUiIntent?.dialog === "link";
   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
@@ -747,6 +791,18 @@ export function EnvironmentProviderSettings({
               label={gt`Refresh provider status`}
             />
             <ProviderUpdatesAction />
+            {portabilityEnabled && canExportPortability ? (
+              <Button size="xs" variant="outline" onClick={() => setExportDialogOpen(true)}>
+                <DownloadIcon />
+                <T>Export</T>
+              </Button>
+            ) : null}
+            {portabilityEnabled && !readOnly && canImportPortability ? (
+              <Button size="xs" variant="outline" onClick={() => setImportDialogOpen(true)}>
+                <UploadIcon />
+                <T>Import</T>
+              </Button>
+            ) : null}
             {canAddProvider ? (
               <Button size="xs" variant="outline" onClick={openAddDialog}>
                 <PlusIcon />
@@ -802,6 +858,22 @@ export function EnvironmentProviderSettings({
         sources={settings.usageLimitSources}
         readOnly={readOnly}
       />
+
+      {portabilityEnabled ? (
+        <LinkedProviderAccountsSection
+          key={`linked-accounts:${environmentId}`}
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          readOnly={readOnly}
+          autoOpenRequestDialog={autoOpenLinkRequest}
+          onRequestDialogHandled={() => {
+            if (portabilityUiIntent) {
+              setHandledIntentAt(portabilityUiIntent.requestedAt);
+              clearPortabilityDialogIntent();
+            }
+          }}
+        />
+      ) : null}
 
       {/* The server drops text generators under a provider allow-list. */}
       {managedPolicy?.limits?.providers?.allowedDrivers === undefined ? (
@@ -918,6 +990,53 @@ export function EnvironmentProviderSettings({
           }}
           signInAfterAdding={false}
         />
+      ) : null}
+
+      {portabilityEnabled ? (
+        <>
+          <ProviderExportDialog
+            open={effectiveExportOpen}
+            onOpenChange={(open) => {
+              setExportDialogOpen(open);
+              if (!open && portabilityUiIntent?.dialog === "export") {
+                setHandledIntentAt(portabilityUiIntent.requestedAt);
+                clearPortabilityDialogIntent();
+              }
+            }}
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            onOpenHandoff={(instanceId, driver, authMethodId) =>
+              setHandoffTarget({ instanceId, driver, authMethodId })
+            }
+          />
+          {!readOnly ? (
+            <ProviderImportDialog
+              open={effectiveImportOpen}
+              onOpenChange={(open) => {
+                setImportDialogOpen(open);
+                if (!open && portabilityUiIntent?.dialog === "import") {
+                  setHandledIntentAt(portabilityUiIntent.requestedAt);
+                  clearPortabilityDialogIntent();
+                }
+              }}
+              environmentId={environmentId}
+              environmentLabel={environmentLabel}
+            />
+          ) : null}
+          {handoffTarget && !readOnly ? (
+            <ProviderHandoffDialog
+              open
+              onOpenChange={(open) => {
+                if (!open) setHandoffTarget(null);
+              }}
+              environmentId={environmentId}
+              environmentLabel={environmentLabel}
+              instanceId={handoffTarget.instanceId}
+              driver={handoffTarget.driver}
+              authMethodId={handoffTarget.authMethodId}
+            />
+          ) : null}
+        </>
       ) : null}
     </>
   );

@@ -1,10 +1,8 @@
 import {
-  EDITORS,
-  EditorId,
-  mergeExternalEditors,
-  REMOTE_CAPABLE_EDITOR_IDS,
-  remoteSchemeForEditor,
-} from "@t3tools/contracts/editor";
+  T3_ACCOUNTS_FILE_EXTENSION,
+  T3_ACCOUNTS_MAX_ARCHIVE_BYTES,
+} from "@t3tools/contracts/providerPortability";
+import { EditorId, mergeExternalEditors, remoteSchemeForEditor } from "@t3tools/contracts/editor";
 import {
   ContextMenuItemSchema,
   ContextMenuSource,
@@ -743,6 +741,100 @@ export const syncHtmlFullscreen = DesktopIpc.makeIpcMethod({
 });
 
 const PICKED_THEME_FILE_MAX_BYTES = 256 * 1024;
+const PROVIDER_ACCOUNTS_ARCHIVE_MAX_BYTES = T3_ACCOUNTS_MAX_ARCHIVE_BYTES;
+const PROVIDER_ACCOUNTS_EXTENSION = T3_ACCOUNTS_FILE_EXTENSION.slice(1);
+
+class ProviderAccountsArchiveError extends Schema.TaggedError<ProviderAccountsArchiveError>()(
+  "ProviderAccountsArchiveError",
+  {
+    message: Schema.String,
+  },
+) {}
+
+export const saveFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SAVE_PROVIDER_ACCOUNTS_FILE_CHANNEL,
+  payload: Schema.Struct({
+    defaultFileName: Schema.optional(Schema.String),
+    bytes: Schema.Uint8Array,
+  }),
+  result: Schema.NullOr(Schema.Struct({ name: Schema.String })),
+  handler: Effect.fn("desktop.ipc.window.saveFile")(function* (input) {
+    if (input.bytes.byteLength > PROVIDER_ACCOUNTS_ARCHIVE_MAX_BYTES) {
+      return yield* new ProviderAccountsArchiveError({
+        message: "Archive exceeds maximum supported size.",
+      });
+    }
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homeDir = yield* HostProcess.HomeDirectory;
+    const requestedName = path.basename(input.defaultFileName?.trim() || "");
+    const baseName =
+      requestedName === "" || requestedName === "." || requestedName === ".."
+        ? "provider-accounts"
+        : requestedName;
+    const safeName = baseName.endsWith(T3_ACCOUNTS_FILE_EXTENSION)
+      ? baseName
+      : `${baseName}${T3_ACCOUNTS_FILE_EXTENSION}`;
+    const chosenPath = yield* dialog.saveFile({
+      owner: yield* electronWindow.focusedMainOrFirst,
+      defaultPath: Option.some(path.join(homeDir, safeName)),
+      filters: [{ name: m(msg("T3 Accounts Archive")), extensions: [PROVIDER_ACCOUNTS_EXTENSION] }],
+    });
+    if (Option.isNone(chosenPath)) {
+      return null;
+    }
+    const targetPath = chosenPath.value.endsWith(T3_ACCOUNTS_FILE_EXTENSION)
+      ? chosenPath.value
+      : `${chosenPath.value}${T3_ACCOUNTS_FILE_EXTENSION}`;
+    yield* fileSystem.writeFile(targetPath, input.bytes);
+    return { name: path.basename(targetPath) };
+  }),
+});
+
+export const pickProviderAccountsFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PICK_PROVIDER_ACCOUNTS_FILE_CHANNEL,
+  payload: Schema.Undefined,
+  result: Schema.NullOr(
+    Schema.Struct({
+      name: Schema.String,
+      bytes: Schema.Uint8Array,
+    }),
+  ),
+  handler: Effect.fn("desktop.ipc.window.pickProviderAccountsFile")(function* () {
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const paths = yield* dialog.pickFiles({
+      owner: yield* electronWindow.focusedMainOrFirst,
+      defaultPath: Option.none(),
+      filters: [{ name: m(msg("T3 Accounts Archive")), extensions: [PROVIDER_ACCOUNTS_EXTENSION] }],
+      multiple: false,
+    });
+    const filePath = paths[0];
+    if (!filePath) {
+      return null;
+    }
+    const info = yield* fileSystem.stat(filePath);
+    if (Number(info.size) > PROVIDER_ACCOUNTS_ARCHIVE_MAX_BYTES) {
+      return yield* new ProviderAccountsArchiveError({
+        message: "Archive exceeds maximum supported size.",
+      });
+    }
+    const bytes = yield* fileSystem.readFile(filePath);
+    if (bytes.byteLength > PROVIDER_ACCOUNTS_ARCHIVE_MAX_BYTES) {
+      return yield* new ProviderAccountsArchiveError({
+        message: "Archive exceeds maximum supported size.",
+      });
+    }
+    return {
+      name: path.basename(filePath),
+      bytes,
+    };
+  }),
+});
 
 export const pickThemeFiles = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PICK_THEME_FILES_CHANNEL,

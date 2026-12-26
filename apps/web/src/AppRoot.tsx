@@ -11,6 +11,8 @@ import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotic
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
+import { installProviderPortabilityCommands } from "./shortcuts/providerPortabilityCommands";
+import { installProviderPortabilityLifecycle } from "./state/providerPortability";
 import { useStableCallback } from "./hooks/useStableCallback";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -27,6 +29,8 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
     const stop = [
       installChatRouteCommands(router, m),
       installCommandPaletteCommands(router, { messages: m }),
+      installProviderPortabilityCommands(router),
+      installProviderPortabilityLifecycle(),
       startBackgroundThreadAnnouncements(appAtomRegistry, router, m),
       startHostFreezeToasts(m),
       startLegacyThreadMigrationToast(m),
