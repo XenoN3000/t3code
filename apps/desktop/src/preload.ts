@@ -629,10 +629,4 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },
   },
-} satisfies DesktopBridge & {
-  readonly pickProviderAccountsFile: () => Promise<{ name: string; bytes: Uint8Array } | null>;
-  readonly saveFile: (input: {
-    readonly defaultFileName?: string;
-    readonly bytes: Uint8Array;
-  }) => Promise<{ name: string } | null>;
-});
+} satisfies DesktopBridge);

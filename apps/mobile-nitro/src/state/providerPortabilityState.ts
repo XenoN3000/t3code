@@ -25,17 +25,10 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { appAtomRegistry } from "./registry.ts";
 
-/**
- * Checks the server's `providerPortability` flag softly so mobile-nitro compiles cleanly while
- * `server-wire` adds the field to `ServerFeatureFlags`.
- */
 export function isProviderPortabilityEnabled(
   config: Pick<ServerConfig, "featureFlags"> | null | undefined,
 ): boolean {
-  return (
-    (config?.featureFlags as { readonly providerPortability?: boolean } | undefined)
-      ?.providerPortability === true
-  );
+  return config?.featureFlags?.providerPortability === true;
 }
 
 // ── Multi-environment workflow state (in-memory only, wiped on interruption) ──

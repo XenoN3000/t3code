@@ -1,31 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PortabilityOperationId,
-  PROVIDER_PORTABILITY_WS_METHODS,
   T3_ACCOUNTS_FILE_EXTENSION,
   T3_ACCOUNTS_MAX_ARCHIVE_BYTES,
-  type LinkedAccountGrantDecisionInput,
-  type LinkedAccountGrantRequestInput,
-  type LinkedAccountRevokeInput,
-  type LinkedAccountUnlinkInput,
-  type LinkedAccountUnlinkResult,
-  type LinkedAccountsListResult,
   type LinkedExecutionLocationDisclosure,
   type LinkedExecutionMode,
-  type LinkedProviderAccountGrant,
+  type LinkedAccountsListResult,
   type LinkedProviderAccountReference,
-  type PortabilityCancelReviewInput,
-  type PortabilityCommitInput,
-  type PortabilityCommitResult,
-  type PortabilityEligibilityListResult,
-  type PortabilityExportSecretRequest,
-  type PortabilityExportStatusResult,
-  type PortabilityHandoffConfirmInput,
-  type PortabilityHandoffOutcome,
-  type PortabilityHandoffPrepareInput,
-  type PortabilityHandoffReview,
-  type PortabilityInspectionReview,
 } from "@t3tools/contracts/providerPortability";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
@@ -44,6 +26,7 @@ import {
   createEnvironmentImportReviewState,
   createLinkedAccountsLocalState,
   createPortabilityEnvironmentCommands,
+  createPortabilityRpcTransport,
   createPortabilityWorkflowState,
   DEFAULT_WARM_UP_COMMIT_OPTIONS,
   deriveExportSelectionSummary,
@@ -72,17 +55,12 @@ import {
   type ExecutionLocationSummary,
   type FormattedProviderAccountEntry,
   type LinkedAccountsLocalState,
-  type PortabilityEnvironmentCommandsTransport,
-  type PortabilityRpcMethod,
   type PortabilityWorkflowAction,
   type ProviderPortabilityWorkflowState,
 } from "@t3tools/client-runtime/provider-portability";
-import type { EnvironmentUnaryRpcTag } from "@t3tools/client-runtime/rpc";
-import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -125,10 +103,7 @@ const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null);
 export function isProviderPortabilityEnabled(
   config: Pick<ServerConfig, "featureFlags"> | null | undefined,
 ): boolean {
-  return (
-    (config?.featureFlags as { readonly providerPortability?: boolean } | undefined)
-      ?.providerPortability === true
-  );
+  return config?.featureFlags?.providerPortability === true;
 }
 
 export function useProviderPortabilityEnabled(environmentId: EnvironmentId | null): boolean {
@@ -251,85 +226,14 @@ class ProviderPortabilityTransportError extends Schema.TaggedError<ProviderPorta
   },
 ) {}
 
-function makePortabilityRpcTransportMethod<Input, Output>(method: PortabilityRpcMethod) {
-  // Soft cast until server-wire adds PROVIDER_PORTABILITY_WS_METHODS to WsRpcProtocolClient.
-  const rpcCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-    label: PORTABILITY_COMMAND_DESCRIPTORS[method].label,
-    tag: method as EnvironmentUnaryRpcTag,
-  });
-  return (input: Input, environmentId: EnvironmentId): Effect.Effect<Output, Error> =>
-    rpcCommand
-      .run(appAtomRegistry, {
-        environmentId,
-        input: input as never,
-      })
-      .pipe(
-        Effect.map((value) => value as unknown as Output),
-        Effect.mapError((error) =>
-          error instanceof Error
-            ? error
-            : new ProviderPortabilityTransportError({ message: String(error) }),
-        ),
-      );
-}
-
-const portabilityTransport: PortabilityEnvironmentCommandsTransport<Error> = {
-  listEligibility: makePortabilityRpcTransportMethod<
-    Record<string, never>,
-    PortabilityEligibilityListResult
-  >(PROVIDER_PORTABILITY_WS_METHODS.listEligibility),
-  exportArchive: makePortabilityRpcTransportMethod<
-    PortabilityExportSecretRequest,
-    PortabilityExportStatusResult
-  >(PROVIDER_PORTABILITY_WS_METHODS.exportArchive),
-  inspectArchive: makePortabilityRpcTransportMethod<
-    { readonly archiveBytesBase64: string; readonly password: Redacted.Redacted<string> },
-    PortabilityInspectionReview
-  >(PROVIDER_PORTABILITY_WS_METHODS.inspectArchive),
-  cancelReview: makePortabilityRpcTransportMethod<
-    PortabilityCancelReviewInput,
-    { readonly cancelled?: boolean }
-  >(PROVIDER_PORTABILITY_WS_METHODS.cancelReview),
-  commitImport: makePortabilityRpcTransportMethod<PortabilityCommitInput, PortabilityCommitResult>(
-    PROVIDER_PORTABILITY_WS_METHODS.commitImport,
-  ),
-  prepareHandoff: makePortabilityRpcTransportMethod<
-    PortabilityHandoffPrepareInput,
-    PortabilityHandoffReview
-  >(PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff),
-  confirmHandoff: makePortabilityRpcTransportMethod<
-    PortabilityHandoffConfirmInput,
-    PortabilityHandoffOutcome
-  >(PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff),
-  listLinkedAccounts: makePortabilityRpcTransportMethod<
-    Record<string, never>,
-    LinkedAccountsListResult
-  >(PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts),
-  requestLinkedGrant: makePortabilityRpcTransportMethod<
-    LinkedAccountGrantRequestInput,
-    LinkedProviderAccountGrant
-  >(PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant),
-  decideLinkedGrant: makePortabilityRpcTransportMethod<
-    LinkedAccountGrantDecisionInput,
-    LinkedProviderAccountGrant
-  >(PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant),
-  revokeLinkedGrant: makePortabilityRpcTransportMethod<
-    LinkedAccountRevokeInput,
-    LinkedProviderAccountGrant
-  >(PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant),
-  unlinkLinkedAccount: makePortabilityRpcTransportMethod<
-    LinkedAccountUnlinkInput,
-    LinkedAccountUnlinkResult
-  >(PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount),
-  discloseExecutionLocation: makePortabilityRpcTransportMethod<
-    {
-      readonly grantId: LinkedProviderAccountReference["grantId"];
-      readonly selectedMode: LinkedExecutionMode;
-      readonly projectId?: ProjectId | undefined;
-    },
-    LinkedExecutionLocationDisclosure
-  >(PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation),
-};
+const portabilityTransport = createPortabilityRpcTransport(
+  connectionAtomRuntime,
+  appAtomRegistry,
+  (error) =>
+    error instanceof Error
+      ? error
+      : new ProviderPortabilityTransportError({ message: String(error) }),
+);
 
 export const portabilityCommands = createPortabilityEnvironmentCommands(
   connectionAtomRuntime,

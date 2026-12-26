@@ -365,20 +365,22 @@ function makeCommandHarness(
     requestLinkedGrant: (input, environmentId) =>
       Effect.sync(() => {
         calls.push({ method: PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant, environmentId });
-        return {
-          grantId: GRANT_1,
-          hostEnvironmentId: input.hostEnvironmentId,
-          hostInstanceId: input.hostInstanceIds[0],
-          driver: DRIVER_CLAUDE,
-          consumer: { environmentId },
-          bindingGeneration: 1,
-          allowedExecutionModes: input.requestedExecutionModes,
-          scopes: [...input.requestedScopes],
-          status: "pending",
-          allowOnwardDelegation: false,
-          grantedAt: BASE_TIME,
-          expiresAt: null,
-        } satisfies LinkedProviderAccountGrant;
+        return [
+          {
+            grantId: GRANT_1,
+            hostEnvironmentId: input.hostEnvironmentId,
+            hostInstanceId: input.hostInstanceIds[0],
+            driver: DRIVER_CLAUDE,
+            consumer: { environmentId },
+            bindingGeneration: 1,
+            allowedExecutionModes: input.requestedExecutionModes,
+            scopes: [...input.requestedScopes],
+            status: "pending",
+            allowOnwardDelegation: false,
+            grantedAt: BASE_TIME,
+            expiresAt: null,
+          } satisfies LinkedProviderAccountGrant,
+        ];
       }),
     decideLinkedGrant: (input, environmentId) =>
       Effect.sync(() => {
@@ -1151,6 +1153,18 @@ describe("providerPortability", () => {
           });
           expect(review.reviewId).toBe(REVIEW_ID_1);
 
+          const requestedGrants = yield* commands.requestLinkedGrant.run(registry, {
+            environmentId: ENV_A,
+            input: {
+              hostEnvironmentId: HOST_ENV,
+              hostInstanceIds: [INSTANCE_CLAUDE],
+              requestedExecutionModes: ["host"],
+              requestedScopes: [],
+            },
+          });
+          expect(requestedGrants).toHaveLength(1);
+          expect(requestedGrants[0]?.grantId).toBe(GRANT_1);
+
           const disclosed = yield* commands.discloseExecutionLocation.run(registry, {
             environmentId: ENV_A,
             input: {
@@ -1171,6 +1185,7 @@ describe("providerPortability", () => {
           expect(unlinked.status).toBe("pending_host_revocation");
           expect(calls.map((c) => c.method)).toEqual([
             PROVIDER_PORTABILITY_WS_METHODS.inspectArchive,
+            PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant,
             PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation,
             PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount,
           ]);
