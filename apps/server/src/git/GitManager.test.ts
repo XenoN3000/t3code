@@ -299,6 +299,7 @@ function createTextGeneration(
   overrides: Partial<FakeGitTextGeneration> = {},
 ): TextGeneration.TextGeneration["Service"] {
   const implementation: FakeGitTextGeneration = {
+    generateWarmUp: () => Effect.succeed({ ok: true as const }),
     generateCommitMessage: (input) =>
       Effect.succeed({
         subject: "Implement stacked git actions",
@@ -325,6 +326,7 @@ function createTextGeneration(
   };
 
   return {
+    generateWarmUp: (input) => implementation.generateWarmUp(input),
     generateCommitMessage: (input) =>
       implementation.generateCommitMessage(input).pipe(
         Effect.mapError(
