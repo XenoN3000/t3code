@@ -111,6 +111,10 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Providers":
     case "ProviderEnvironments":
     case "Provider":
+    case "ProviderPortabilityExport":
+    case "ProviderPortabilityImport":
+    case "ProviderPortabilityLinked":
+    case "ProviderPortabilityHandoff":
     case "ProviderModels":
     case "CustomModel":
     case "CustomModelOption":
@@ -450,6 +454,12 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`API key`,
             msg({ context: "settings search keyword" })`binary path`,
             msg({ context: "settings search keyword" })`models`,
+            msg({ context: "settings search keyword" })`portability`,
+            msg({ context: "settings search keyword" })`export`,
+            msg({ context: "settings search keyword" })`import`,
+            msg({ context: "settings search keyword" })`linked accounts`,
+            msg({ context: "settings search keyword" })`handoff`,
+            ".t3accounts",
           ],
           open: openPage("Providers"),
         },

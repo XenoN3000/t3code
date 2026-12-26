@@ -76,6 +76,7 @@ import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { ProblemRow } from "./ProblemRow.tsx";
 import type { ProviderSignInKeyRow } from "./ProviderFields.tsx";
+import { ProviderPortabilitySection } from "./ProviderPortabilityScreens.tsx";
 import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { TextGeneratorsSection } from "./TextGeneratorScreens.tsx";
@@ -169,6 +170,9 @@ export function ProvidersScreen() {
               />
             ) : null}
           </EnvironmentMatrix>
+        )}
+        {online.length === 0 || projectSelected ? null : (
+          <ProviderPortabilitySection key="portability" online={online} />
         )}
         {online.length === 0 || projectSelected ? null : (
           <UsageSourcesSection key="usage" environments={environments} online={online} />
