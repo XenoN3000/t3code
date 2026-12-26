@@ -47,6 +47,82 @@ A `.t3accounts` file is encrypted with your backup password using memory-hard ke
 
 ---
 
+## Selective restore and conflict decisions
+
+Importing a `.t3accounts` archive always starts with a review step before any local accounts or settings are modified.
+
+### Reviewing a backup before import
+
+After you enter the backup password, review the summary for each account and any flagged items:
+
+- **Custom or external endpoints**: Custom API base URLs (such as `ANTHROPIC_BASE_URL`, `CURSOR_API_ENDPOINT`, or OpenCode `serverUrl` values classified as local services or external servers) are highlighted so you can verify where requests will be sent.
+- **External secret references**: Unresolved [secret references](./secrets.md) (such as `op://` paths) are shown so you can confirm the destination can resolve them or bind a different secret.
+- **Unavailable models**: Default or custom models from the source that are unavailable on the destination are flagged.
+- **Missing drivers or CLIs**: Providers whose CLI or driver is not installed on the destination are marked so you can install them or import configuration only.
+- **Cross-platform differences**: Machine-specific paths, launch commands, and host shell logins are excluded from backups; review any OS-specific setup you need to recreate on the destination.
+
+### Per-account conflict actions
+
+For each account in the backup, choose how to apply it on the destination:
+
+- **Skip** (default for duplicates): Leaves any matching local account untouched and ignores this entry.
+- **Import as new**: Creates a fresh, isolated provider account on the destination without modifying existing accounts.
+- **Replace**: Updates an existing local account in place. Replace is only available when the target account is **idle** (no active run), **unshared** (not backing active linked grants that would be disrupted), and **identity-compatible** (same provider and compatible identity). Replacing preserves your local approval rules and existing thread associations—T3 Code never silently repoints threads to a different account.
+
+### Warm-up defaults on restore
+
+- **New copies** imported into the destination start **unchecked** in [provider warm-up](./warm-up.md) with automated warm-up **off**.
+- **Existing schedules and shared prompt**: Your destination's existing warm-up schedules and shared warm-up prompt are preserved unless you explicitly choose to overwrite them.
+
+### Walkthrough: mixed-result import and retrying unresolved entries
+
+Suppose you restore a `.t3accounts` file containing three accounts and get a mixed result:
+
+1. **Account A** (an instance-scoped API key) imports as a new account and is ready to use.
+2. **Account B** matches an existing local account and is **Skipped**.
+3. **Account C** fails validation or cannot finish yet—for example, its credential expired, a secret reference is unresolved, the provider CLI is not signed in, or a single-owner handoff/link approval was not completed.
+
+To resolve only **Account C** without affecting **Account A** or **Account B**:
+
+1. **Leave completed and skipped accounts untouched**: Do not delete or re-import Account A or Account B.
+2. **Fix the blocker for Account C**: Sign in to your secret manager or provider CLI, install the missing driver, complete the single-owner handoff, or request link approval from the host.
+3. **Retry only the unresolved entry**: Retry Account C from the import review, or reopen the `.t3accounts` file with **Account C** selected and **Account A** and **Account B** left unselected (or set to **Skip**).
+4. **Optional configuration-only fallback**: If you want Account C's safe settings on the destination before its credential is ready, import it as **configuration-only (disabled)**. T3 Code will not run requests on a disabled or unverified account and will never silently fall back to another account.
+
+---
+
+## Linked accounts, execution location, and revocation
+
+Instead of copying credentials, you can link a destination environment to an account hosted on another T3 Code environment.
+
+### Requesting and approving a link
+
+- **Backup hints grant no access**: Importing a linked-account hint from a `.t3accounts` file only identifies the source environment and account—it does not authorize access.
+- **Explicit host approval**: The account host must explicitly approve every link request **per account**, **per peer environment**, and **per execution mode**.
+- **No onward sharing**: A linked peer can use the approved grant only for itself and cannot re-share that link with another device.
+
+### Execution location and model data flow
+
+Each linked grant specifies where execution happens and what crosses the connection:
+
+- **Host execution**: The coding agent, tool calls, file edits, and thread history all run and stay on the **account host**, governed by the host's approval rules and project access.
+- **Local execution with host authorization**: The coding agent, tool calls, file edits, and thread history stay on **your local device**. Only authorized model requests (the necessary prompts and tool results) pass through the host; long-lived credentials never leave the host. (All built-in providers currently require **host execution** until a provider has a verified local-auth adapter.)
+
+### Host availability
+
+- **Offline host**: Linked accounts stop working whenever the host environment is offline or unreachable.
+- **No silent replay or fallback**: T3 Code never silently replays potentially billed requests after a disconnect and never silently switches to a different account.
+- **Reconnecting**: When the host comes back online, T3 Code verifies the **same host identity and active grant** before allowing the linked account to run again.
+
+### Revocation, offline unlink, and independent copies
+
+- **Revoking on the host**: Revoking a peer's grant on the host immediately blocks that peer and cancels active work using the grant where possible.
+- **Unlinking while offline**: Unlinking a linked account from your local device while the host is offline stops local use immediately and marks the link as **revocation pending** until the device reconnects to the host.
+- **Replacing or signing out on the host**: Replacing a host account or signing out of it invalidates dependent linked grants for that account.
+- **Independent credentials have a separate lifecycle**: Unlinking or revoking a peer does **not** invalidate independent credential copies restored from a `.t3accounts` archive, nor does it invalidate credentials inside older `.t3accounts` backup files. If a `.t3accounts` file is exposed, rotate the affected keys directly at the provider and retire old archives.
+
+---
+
 ## Portability matrix
 
 Every built-in provider and custom ACP agent has a declared portability policy, execution mode, and fallback path when credentials cannot be exported directly.
