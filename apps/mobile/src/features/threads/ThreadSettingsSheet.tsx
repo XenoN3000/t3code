@@ -68,6 +68,14 @@ import {
   withStoredThreadModelOptions,
 } from "../../lib/modelOptions";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
+import {
+  buildPickerExecutionLocation,
+  buildPickerOriginEntry,
+} from "../../lib/providerPortabilityPicker";
+import {
+  isProviderPortabilityEnabled,
+  useLinkedAccountsSnapshot,
+} from "../../state/providerPortability";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import {
@@ -1037,6 +1045,12 @@ function ThreadSettingsMainContent(props: {
   const m = useMessages();
   const locale = useLocale();
   const session = useThreadSettingsSession();
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const activeConfig = session.environmentId ? configs.get(session.environmentId) : undefined;
+  const portabilityEnabled = isProviderPortabilityEnabled(activeConfig);
+  const linkedSnapshot = useLinkedAccountsSnapshot(
+    portabilityEnabled ? session.environmentId : null,
+  );
   const refreshProvidersCommand = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -1104,29 +1118,73 @@ function ThreadSettingsMainContent(props: {
     const item = itemProps.item;
     if (item.kind === "header") {
       const model = item.group?.models[0];
+      const provider =
+        item.group && activeConfig
+          ? activeConfig.providers.find(
+              (candidate) => candidate.instanceId === item.group!.providerKey,
+            )
+          : undefined;
+      const originEntry =
+        portabilityEnabled && provider && item.group
+          ? buildPickerOriginEntry({
+              enabled: portabilityEnabled,
+              provider,
+              linkedReferences: linkedSnapshot?.linkedReferences ?? [],
+              resolve: m,
+            })
+          : null;
+      const disclosure =
+        portabilityEnabled && session.environmentId && item.group
+          ? buildPickerExecutionLocation({
+              enabled: portabilityEnabled,
+              consumerEnvironmentId: session.environmentId,
+              instanceId: item.group.providerKey,
+              linkedReferences: linkedSnapshot?.linkedReferences ?? [],
+              resolve: m,
+            })
+          : null;
       return (
-        <View
-          accessibilityRole="header"
-          className="flex-row items-center gap-[6px] px-[14px] pt-[5px] pb-[6px]"
-        >
-          {model ? (
-            <ProviderIcon
-              provider={model.providerDriver}
-              iconUrl={model.providerIconUrl}
-              size={15}
-            />
-          ) : (
-            <SymbolView
-              name="star.fill"
-              size={13}
-              tintColorClassName="accent-foreground-muted"
-              type="monochrome"
-            />
-          )}
-          <Text className="shrink text-xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
-            {item.group?.providerLabel ??
-              gt({ context: "section heading for favorite models" })`Favorites`}
-          </Text>
+        <View className="px-[14px] pt-[5px] pb-[6px]">
+          <View accessibilityRole="header" className="flex-row items-center gap-[6px]">
+            {model ? (
+              <ProviderIcon
+                provider={model.providerDriver}
+                iconUrl={model.providerIconUrl}
+                size={15}
+              />
+            ) : (
+              <SymbolView
+                name="star.fill"
+                size={13}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+              />
+            )}
+            <Text
+              className="shrink text-xs font-t3-semibold text-foreground-muted"
+              numberOfLines={1}
+            >
+              {item.group?.providerLabel ??
+                gt({ context: "section heading for favorite models" })`Favorites`}
+            </Text>
+            {originEntry ? (
+              <View className="rounded-full bg-subtle px-2 py-0.5">
+                <Text
+                  className="text-[10px] font-t3-medium text-foreground-muted"
+                  numberOfLines={1}
+                >
+                  {originEntry.badgeLabel}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          {disclosure ? (
+            <Text className="mt-1 text-[11px] text-foreground-muted" numberOfLines={2}>
+              {disclosure.available
+                ? `${disclosure.hostLabel} · ${disclosure.checkoutLabel} · ${disclosure.modelDataFlowSummary}`
+                : (disclosure.unavailableReason ?? disclosure.modelDataFlowSummary)}
+            </Text>
+          ) : null}
         </View>
       );
     }
