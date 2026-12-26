@@ -98,6 +98,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
 - [GitHub Copilot](./providers-copilot.md) — Copilot CLI sign-in, context window, permissions, and moving from ACP.
 - [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.
+- [Provider account portability](./provider-account-portability.md) — `.t3accounts` backups, password loss, credential rotation, single-owner handoffs, and provider portability matrix.
 
 ### Remote, mobile & integrations
 
