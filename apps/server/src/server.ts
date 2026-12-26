@@ -742,7 +742,10 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
 
 const layerOrchestrationApplication = Layer.merge(
   CheckpointDiffQuery.layer,
-  Layer.merge(NativeChildWorkQuery.layer, SwarmBoardQuery.layer),
+  Layer.merge(
+    NativeChildWorkQuery.layer,
+    SwarmBoardQuery.layer.pipe(Layer.provide(ProjectStore.layer)),
+  ),
 ).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationV2Runtime));
 
 const layerThreadSettlementWorker = Layer.effectDiscard(

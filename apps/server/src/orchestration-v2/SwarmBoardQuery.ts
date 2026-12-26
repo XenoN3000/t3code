@@ -8,14 +8,17 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
 import { readAntigravitySwarmBoard } from "../provider/acp/AntigravityChildWork.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
+import { hasCodexSwarmSessions, readCodexSwarmBoard } from "./CodexSwarmBoard.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
-/** Reads Antigravity's on-disk native swarm board for a coordinator or worker thread. */
+/** Reads Antigravity or Codex Swarm boards for a coordinator or worker thread. */
 export class SwarmBoardQuery extends Context.Service<
   SwarmBoardQuery,
   {
@@ -26,9 +29,11 @@ export class SwarmBoardQuery extends Context.Service<
 >()("t3/orchestration-v2/SwarmBoardQuery") {}
 
 const NO_BOARD: OrchestrationV2GetSwarmBoardResult = { board: null };
+const MAX_RECENT_RUNS_FOR_SWARM_MATCH = 5;
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const projects = yield* ProjectStore.ProjectStoreV2;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
@@ -42,7 +47,7 @@ const make = Effect.gen(function* () {
       "attempts",
     ]);
 
-    const candidates = [...providerThreads]
+    const antigravityCandidates = [...providerThreads]
       .filter((candidate) => candidate.nativeThreadRef?.driver === "antigravity")
       .sort((left, right) => {
         if (left.id === thread.activeProviderThreadId) return -1;
@@ -50,7 +55,7 @@ const make = Effect.gen(function* () {
         return 0;
       });
 
-    for (const providerThread of candidates) {
+    for (const providerThread of antigravityCandidates) {
       const latestRun = [...runs]
         .reverse()
         .find((run) => run.providerThreadId === providerThread.id);
@@ -70,6 +75,54 @@ const make = Effect.gen(function* () {
       });
       if (board !== null) {
         return { board, parentThreadId: thread.lineage.parentThreadId };
+      }
+    }
+
+    const codexSessionsPresent = yield* hasCodexSwarmSessions();
+    if (codexSessionsPresent) {
+      const codexNativeIds = new Set<string>();
+      const codexProviderThreads = providerThreads.filter(
+        (candidate) => candidate.nativeThreadRef?.driver === "codex",
+      );
+      for (const providerThread of codexProviderThreads) {
+        if (providerThread.nativeThreadRef?.nativeId) {
+          codexNativeIds.add(providerThread.nativeThreadRef.nativeId);
+        }
+      }
+      for (const attempt of attempts) {
+        const providerThread = providerThreads.find(
+          (candidate) => candidate.id === attempt.providerThreadId,
+        );
+        if (providerThread?.nativeThreadRef?.driver === "codex" && attempt.nativeThreadId) {
+          codexNativeIds.add(attempt.nativeThreadId);
+        }
+      }
+
+      const candidateWorktreePaths = thread.worktreePath ? [thread.worktreePath] : [];
+      const project = yield* projects.get(thread.projectId, { includeDeleted: true });
+      const candidateRepoPaths = [
+        ...(thread.worktreePath ? [thread.worktreePath] : []),
+        ...(Option.isSome(project) ? [project.value.workspaceRoot] : []),
+      ];
+
+      let recentTurnItemTexts: Array<string> = [];
+      const recentRunIds = runs.slice(-MAX_RECENT_RUNS_FOR_SWARM_MATCH).map((run) => run.id);
+      if (recentRunIds.length > 0) {
+        const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+          turnItemRunIds: recentRunIds,
+        });
+        recentTurnItemTexts = turnItems.map((item) => JSON.stringify(item));
+      }
+
+      const codexBoard = yield* readCodexSwarmBoard({
+        codexNativeIds: [...codexNativeIds],
+        candidateWorktreePaths,
+        candidateRepoPaths,
+        recentTurnItemTexts,
+        hasCodexProvider: codexProviderThreads.length > 0,
+      });
+      if (codexBoard !== null) {
+        return { board: codexBoard, parentThreadId: thread.lineage.parentThreadId };
       }
     }
 
