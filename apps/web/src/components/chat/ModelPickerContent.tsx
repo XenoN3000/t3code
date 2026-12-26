@@ -27,8 +27,19 @@ import {
   type RefObject,
 } from "react";
 import { ChevronRightIcon } from "lucide-react";
+import type {
+  LinkedExecutionLocationDisclosure,
+  LinkedProviderAccountReference,
+} from "@t3tools/contracts/providerPortability";
 import { ModelListRow } from "./ModelListRow";
+import { ModelPickerOriginDisclosure } from "./ModelPickerOriginDisclosure";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
+import { useEnvironments } from "../../state/environments";
+import {
+  linkedReferencesByEnvAtom,
+  resolvePickerAccountPresentation,
+  useProviderPortabilityEnabled,
+} from "../../state/providerPortability";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
 import {
@@ -375,10 +386,32 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
   onAddProvider?: () => void;
+  portabilityEnabled?: boolean;
+  linkedReferences?: ReadonlyArray<LinkedProviderAccountReference>;
+  environmentLabel?: string;
+  onlineHostIds?: ReadonlySet<EnvironmentId>;
+  executionDisclosure?: LinkedExecutionLocationDisclosure;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const locale = useLocale();
+  const envPortabilityEnabled = useProviderPortabilityEnabled(props.environmentId);
+  const portabilityEnabled = props.portabilityEnabled ?? envPortabilityEnabled;
+  const linkedRefsByEnv = useAtomValue(linkedReferencesByEnvAtom);
+  const { environments } = useEnvironments();
+  const effectiveLinkedReferences =
+    props.linkedReferences ??
+    (props.environmentId ? (linkedRefsByEnv[props.environmentId] ?? []) : []);
+  const activeEnvironmentLabel =
+    props.environmentLabel ??
+    environments.find((env) => env.environmentId === props.environmentId)?.label;
+  const effectiveOnlineHostIds =
+    props.onlineHostIds ??
+    new Set(
+      environments
+        .filter((env) => env.connection.phase === "connected")
+        .map((env) => env.environmentId),
+    );
   const {
     searchInputRef,
     keybindings: providedKeybindings,
@@ -531,12 +564,34 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     });
   };
 
+  const effectiveModelDisabledReason = (
+    instanceId: ProviderInstanceId,
+    modelSlug: string,
+  ): string | null => {
+    const baseReason = getModelDisabledReason?.(instanceId, modelSlug) ?? null;
+    if (baseReason) return baseReason;
+    if (!portabilityEnabled && effectiveLinkedReferences.length === 0) return null;
+    const entry = entryByInstanceId.get(instanceId);
+    if (!entry) return null;
+    const { account } = resolvePickerAccountPresentation({
+      entry,
+      linkedReferences: effectiveLinkedReferences,
+      environmentLabel: activeEnvironmentLabel,
+      onlineHostIds: effectiveOnlineHostIds,
+      resolve: messages,
+    });
+    if (account.kind === "linked" && !account.isSelectableInPicker) {
+      return account.linkedStatus?.detail ?? account.badgeLabel;
+    }
+    return null;
+  };
+
   const handleModelSelect = (
     modelSlug: string,
     instanceId: ProviderInstanceId,
     additive = false,
   ): string | null => {
-    if (getModelDisabledReason?.(instanceId, modelSlug)) {
+    if (effectiveModelDisabledReason(instanceId, modelSlug)) {
       return null;
     }
     const options = modelOptionsByInstance.get(instanceId);
@@ -850,7 +905,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   });
 
   const modelJumpModelKeys = visibleModels
-    .filter((model) => !getModelDisabledReason?.(model.instanceId, model.slug))
+    .filter((model) => !effectiveModelDisabledReason(model.instanceId, model.slug))
     .slice(0, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length)
     .map((model) => modelPickerModelKey(model.instanceId, model.slug));
   const allItemKeys = ((): string[] => [
@@ -1158,6 +1213,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
+            {(portabilityEnabled || effectiveLinkedReferences.length > 0) &&
+            !isSearching &&
+            selectedEntry !== undefined ? (
+              <ModelPickerOriginDisclosure
+                entry={selectedEntry}
+                environmentId={props.environmentId}
+                environmentLabel={activeEnvironmentLabel}
+                workspaceCwd={props.workspaceCwd}
+                linkedReferences={effectiveLinkedReferences}
+                onlineHostIds={effectiveOnlineHostIds}
+                disclosure={props.executionDisclosure}
+              />
+            ) : null}
+
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
@@ -1229,8 +1298,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 if (!model) {
                   return null;
                 }
-                const disabledReason =
-                  getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                const disabledReason = effectiveModelDisabledReason(model.instanceId, model.slug);
                 return (
                   <ModelListRow
                     key={modelKey}

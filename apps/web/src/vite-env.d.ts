@@ -24,9 +24,17 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
+export interface DesktopBridgeWithPortability extends DesktopBridge {
+  readonly pickProviderAccountsFile?: () => Promise<{ name: string; bytes: Uint8Array } | null>;
+  readonly saveFile?: (input: {
+    readonly defaultFileName?: string;
+    readonly bytes: Uint8Array;
+  }) => Promise<{ name: string } | null>;
+}
+
 declare global {
   interface Window {
-    desktopBridge?: DesktopBridge;
+    desktopBridge?: DesktopBridgeWithPortability;
     /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
     t3dev?: {
       readonly replayScenarios: () => ReadonlyArray<string>;
