@@ -101,6 +101,9 @@ export type SettingsLinkScreen =
       readonly environmentId: string;
       readonly kind: SourceControlProviderKind;
     }
+  | { readonly name: "ProviderPortabilityExport"; readonly environmentId?: string }
+  | { readonly name: "ProviderPortabilityImport"; readonly environmentId?: string }
+  | { readonly name: "ProviderPortabilityLinked"; readonly environmentId?: string }
   | {
       readonly name: Exclude<
         keyof SettingsRoutes,
@@ -112,6 +115,10 @@ export type SettingsLinkScreen =
         | "ServerSettings"
         | "ProviderEnvironments"
         | "Provider"
+        | "ProviderPortabilityExport"
+        | "ProviderPortabilityImport"
+        | "ProviderPortabilityLinked"
+        | "ProviderPortabilityHandoff"
         | "ProviderModels"
         | "CustomModel"
         | "CustomModelOption"

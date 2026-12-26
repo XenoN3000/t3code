@@ -70,6 +70,13 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import {
+  isProviderPortabilityEnabled,
+  portabilityCommands,
+  readOnlineEnvironmentIds,
+  selectedExecutionModeAtom,
+  useLinkedAccountsForEnvironment,
+} from "../../state/providerPortability.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -86,6 +93,8 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { resolveExecutionLocationForSelection } from "../modelPicker/executionLocationDisclosure.ts";
+import { openModelPicker } from "../modelPicker/ModelPicker.tsx";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -126,6 +135,11 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
   wrapped: "star",
+  providerPortability: "person.crop.circle",
+  providerPortabilityExport: "square.and.arrow.up",
+  providerPortabilityImport: "square.and.arrow.down",
+  providerPortabilityLinked: "link",
+  executionLocation: "arrow.left.arrow.right",
   archive: "archivebox",
   triage: "stethoscope",
   agents: "person.2",
@@ -388,6 +402,52 @@ function OpenCommandPaletteContent() {
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const portabilityEnvironments = useMemo(
+    () => connectedEnvironments.filter((entry) => isProviderPortabilityEnabled(entry.serverConfig)),
+    [connectedEnvironments],
+  );
+  const primaryPortabilityEnvId = portabilityEnvironments[0]?.entry.target.environmentId ?? null;
+  const canExportAccounts = useAtomValue(
+    portabilityCommands.exportArchive.permissionAtom(primaryPortabilityEnvId),
+  );
+  const canImportAccounts = useAtomValue(
+    portabilityCommands.inspectArchive.permissionAtom(primaryPortabilityEnvId),
+  );
+  const canListLinkedAccounts = useAtomValue(
+    portabilityCommands.listLinkedAccounts.permissionAtom(primaryPortabilityEnvId),
+  );
+  const activeLinkedAccounts = useLinkedAccountsForEnvironment(
+    activeThreadRef?.environmentId ?? null,
+  );
+  const selectedExecutionModes = useAtomValue(selectedExecutionModeAtom);
+  const activeThreadPresentation = activeThreadRef
+    ? presentationById.get(activeThreadRef.environmentId)
+    : undefined;
+  const activeThreadInstanceId = activeThread?.modelSelection?.instanceId;
+  const activeLinkedRef = activeThreadInstanceId
+    ? activeLinkedAccounts.references.find(
+        (ref) => ref.consumerInstanceId === activeThreadInstanceId,
+      )
+    : undefined;
+  const activeExecutionLocation =
+    activeThreadRef !== null && activeLinkedRef !== undefined
+      ? resolveExecutionLocationForSelection(
+          {
+            config: activeThreadPresentation?.serverConfig,
+            instanceId: activeThreadInstanceId,
+            consumerEnvironmentId: activeThreadRef.environmentId,
+            consumerLabel: activeThreadPresentation?.entry.target.label,
+            projectId: activeThread?.projectId,
+            linkedReferences: activeLinkedAccounts.references,
+            selectedMode:
+              selectedExecutionModes[activeLinkedRef.grantId] ??
+              activeLinkedRef.preferredExecutionMode ??
+              activeLinkedRef.allowedExecutionModes[0],
+            onlineHostIds: activeLinkedAccounts.enabled ? readOnlineEnvironmentIds() : undefined,
+          },
+          m,
+        )
+      : null;
 
   const contentMatchByKey = useMemo(
     () =>
@@ -453,6 +513,79 @@ function OpenCommandPaletteContent() {
         searchTerms: ["connections", "server", "remote"],
         run: () => openAppLink({ kind: "settings", screen: { name: "Environments" } }),
       },
+      ...(primaryPortabilityEnvId !== null
+        ? [
+            {
+              key: "providerPortability",
+              kind: "action" as const,
+              title: m(msg("Provider portability & linked accounts")),
+              searchTerms: [
+                "export",
+                "import",
+                "t3accounts",
+                "linked",
+                "grants",
+                "handoff",
+                "providers",
+              ],
+              run: () => openAppLink({ kind: "settings", screen: { name: "Providers" } }),
+            },
+            ...(canExportAccounts
+              ? [
+                  {
+                    key: "providerPortabilityExport",
+                    kind: "action" as const,
+                    title: m(msg("Export provider accounts")),
+                    searchTerms: ["portability", "t3accounts", "archive", "backup"],
+                    run: () =>
+                      openAppLink({
+                        kind: "settings",
+                        screen: {
+                          name: "ProviderPortabilityExport",
+                          environmentId: primaryPortabilityEnvId,
+                        },
+                      }),
+                  },
+                ]
+              : []),
+            ...(canImportAccounts
+              ? [
+                  {
+                    key: "providerPortabilityImport",
+                    kind: "action" as const,
+                    title: m(msg("Import provider accounts")),
+                    searchTerms: ["portability", "t3accounts", "archive", "restore"],
+                    run: () =>
+                      openAppLink({
+                        kind: "settings",
+                        screen: {
+                          name: "ProviderPortabilityImport",
+                          environmentId: primaryPortabilityEnvId,
+                        },
+                      }),
+                  },
+                ]
+              : []),
+            ...(canListLinkedAccounts
+              ? [
+                  {
+                    key: "providerPortabilityLinked",
+                    kind: "action" as const,
+                    title: m(msg("Linked provider accounts & grants")),
+                    searchTerms: ["linked", "grants", "host", "portability"],
+                    run: () =>
+                      openAppLink({
+                        kind: "settings",
+                        screen: {
+                          name: "ProviderPortabilityLinked",
+                          environmentId: primaryPortabilityEnvId,
+                        },
+                      }),
+                  },
+                ]
+              : []),
+          ]
+        : []),
       {
         key: "scheduledTasks",
         kind: "action",
@@ -582,6 +715,18 @@ function OpenCommandPaletteContent() {
           run: () => runCommand(command),
         })),
       );
+      if (activeExecutionLocation !== null) {
+        actions.push({
+          key: "executionLocation",
+          kind: "action",
+          title: m(msg("Linked account execution location")),
+          detail: activeExecutionLocation.unavailableReason
+            ? activeExecutionLocation.unavailableReason
+            : m(msg`Runs on ${{ env: activeExecutionLocation.executionEnvironmentLabel }}`),
+          searchTerms: ["execution", "host", "linked", "checkout", "model", "location"],
+          run: () => openModelPicker(activeThreadRef),
+        });
+      }
       if (shareWithGuestAllowed) {
         actions.push({
           key: "shareWithGuest",
@@ -667,15 +812,20 @@ function OpenCommandPaletteContent() {
     );
     return [...actions, ...projectItems, ...threadItems];
   }, [
+    activeExecutionLocation,
     activeThread,
     activeThreadRef,
     boringSidebarEnabled,
+    canExportAccounts,
+    canImportAccounts,
+    canListLinkedAccounts,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,
     m,
     presentations.length,
+    primaryPortabilityEnvId,
     projectOrder,
     projects,
     threads,

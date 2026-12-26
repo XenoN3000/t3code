@@ -62,6 +62,12 @@ import {
   CustomModelScreen,
 } from "./CustomModelScreens.tsx";
 import { ProviderModelsScreen } from "./ProviderModelsScreen.tsx";
+import {
+  ProviderPortabilityExportScreen,
+  ProviderPortabilityHandoffScreen,
+  ProviderPortabilityImportScreen,
+  ProviderPortabilityLinkedScreen,
+} from "./ProviderPortabilityScreens.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
 import { ProviderSessionsScreen } from "./ProviderSessionsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
@@ -261,6 +267,26 @@ export function SettingsTab() {
         options={{
           title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
         }}
+      />
+      <SettingsStack.Screen
+        name="ProviderPortabilityExport"
+        component={ProviderPortabilityExportScreen}
+        options={{ title: m(msg("Export accounts")) }}
+      />
+      <SettingsStack.Screen
+        name="ProviderPortabilityImport"
+        component={ProviderPortabilityImportScreen}
+        options={{ title: m(msg("Import accounts")) }}
+      />
+      <SettingsStack.Screen
+        name="ProviderPortabilityLinked"
+        component={ProviderPortabilityLinkedScreen}
+        options={{ title: m(msg("Linked accounts")) }}
+      />
+      <SettingsStack.Screen
+        name="ProviderPortabilityHandoff"
+        component={ProviderPortabilityHandoffScreen}
+        options={{ title: m(msg("Transfer account")) }}
       />
       <SettingsStack.Screen
         name="ProviderModels"

@@ -10,10 +10,13 @@ import {
 } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { LinkedExecutionMode } from "@t3tools/contracts/providerPortability";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -55,6 +58,16 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import {
+  isProviderPortabilityEnabled,
+  portabilityCommands,
+  readOnlineEnvironmentIds,
+  refreshAndReconcileLinkedAccounts,
+  selectedExecutionModeAtom,
+  serverDisclosureCacheAtom,
+  useLinkedAccountsForEnvironment,
+} from "../../state/providerPortability.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -62,7 +75,7 @@ import {
   newChatDraftAtom,
   rememberModelPick,
 } from "../../state/newChat.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import {
   type ComposerSettings,
   composerSettingsAtom,
@@ -78,6 +91,12 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import {
+  formatExecutionDisclosureLines,
+  formatExecutionModeLabel,
+  resolveExecutionLocationForSelection,
+  resolvePickerAccountOrigin,
+} from "./executionLocationDisclosure.ts";
 import {
   buildModelOptions,
   findModelOption,
@@ -197,12 +216,15 @@ type MainRowMap = {
     readonly driver: string | null;
     readonly iconUrl: string | null;
     readonly icon: string | null;
+    readonly originBadge?: string | undefined;
+    readonly originTone?: "independent" | "ready" | "warning" | "error" | "muted" | undefined;
   };
   model: {
     readonly option: ModelOption;
     readonly selected: boolean;
     readonly favorite: boolean;
     readonly showProvider: boolean;
+    readonly originBadge?: string | undefined;
   };
   legacyToggle: {
     readonly providerKey: string;
@@ -223,6 +245,7 @@ type PickerActions = {
   readonly toggleFavorite: (option: ModelOption) => void;
   readonly setOption: (id: string, value: string | boolean) => void;
   readonly setRuntimeMode: (mode: RuntimeMode) => void;
+  readonly setExecutionMode: (grantId: string, mode: LinkedExecutionMode) => void;
 };
 
 type OptionsState = {
@@ -232,6 +255,7 @@ type OptionsState = {
   readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
   readonly currentModelLabel: string | null;
   readonly showModelSubtitle: boolean;
+  readonly executionLocation: ReturnType<typeof resolveExecutionLocationForSelection>;
 };
 
 const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null);
@@ -283,6 +307,14 @@ const railRenderers: ListRenderers<RailRowMap> = {
 
 function SectionHeaderView(props: MainRowMap["header"]) {
   const theme = useTheme();
+  const badgeColor =
+    props.originTone === "error"
+      ? theme.danger
+      : props.originTone === "warning"
+        ? theme.warning
+        : props.originTone === "ready"
+          ? theme.online
+          : theme.muted;
   return (
     <View
       layout={{
@@ -305,9 +337,23 @@ function SectionHeaderView(props: MainRowMap["header"]) {
         color={theme.secondary}
         numberOfLines={1}
         iosRenderer="label"
+        layout={{ flexShrink: 1 }}
       >
         {props.title}
       </Text>
+      {props.originBadge === undefined ? null : (
+        <View
+          layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+          style={{
+            background: themeColorWithAlpha(badgeColor, theme.appearance === "dark" ? 0.16 : 0.1),
+            cornerRadius: 6,
+          }}
+        >
+          <Text fontSize={11} fontWeight="medium" color={badgeColor} numberOfLines={1}>
+            {props.originBadge}
+          </Text>
+        </View>
+      )}
     </View>
   );
 }
@@ -394,6 +440,10 @@ function ModelRowView(props: MainRowMap["model"]) {
             {props.option.notice ? (
               <Text fontSize={13} color={theme.muted}>
                 {props.option.notice}
+              </Text>
+            ) : props.showProvider && props.originBadge ? (
+              <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+                {props.originBadge}
               </Text>
             ) : null}
           </View>
@@ -602,6 +652,32 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
     ),
   });
 
+  if (state.executionLocation !== null && state.executionLocation.availableModes.length > 1) {
+    const loc = state.executionLocation;
+    rows.push({
+      key: "execution-mode",
+      node: (
+        <OptionMenuRow
+          label={m(msg("Execution"))}
+          value={formatExecutionModeLabel(loc.selectedMode, m)}
+          items={loc.availableModes.map((mode) => ({
+            id: mode,
+            title: formatExecutionModeLabel(mode, m),
+            on: mode === loc.selectedMode,
+          }))}
+          onSelect={(id) =>
+            actions?.current.setExecutionMode(loc.grantId, id as LinkedExecutionMode)
+          }
+        />
+      ),
+    });
+  }
+
+  const disclosureLines =
+    state.executionLocation === null
+      ? null
+      : formatExecutionDisclosureLines(state.executionLocation, undefined, m);
+
   return (
     <View
       layout={{
@@ -612,6 +688,34 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
         gap: 6,
       }}
     >
+      {disclosureLines === null ? null : (
+        <View
+          layout={{ padding: 12, gap: 4, marginBottom: 4 }}
+          style={{
+            background: theme.groupedCard,
+            cornerRadius: 14,
+            cornerCurve: "continuous",
+          }}
+        >
+          <Text fontSize={13} fontWeight="semibold" color={theme.foreground}>
+            {disclosureLines.title}
+          </Text>
+          <Text fontSize={12} color={theme.secondary}>
+            {`${disclosureLines.hostLine} · ${disclosureLines.checkoutLine}`}
+          </Text>
+          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+            {disclosureLines.dataFlowLine}
+          </Text>
+          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+            {disclosureLines.credentialsLine}
+          </Text>
+          {disclosureLines.unavailableReason === null ? null : (
+            <Text fontSize={12} fontWeight="medium" color={theme.danger} numberOfLines={0}>
+              {disclosureLines.unavailableReason}
+            </Text>
+          )}
+        </View>
+      )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 6 }}>
         <Text fontSize={13} fontWeight="semibold" color={theme.secondary}>
           {m(msg("Options"))}
@@ -698,6 +802,82 @@ function ModelPickerContent() {
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
+  const projectId = draftTarget ? draftTarget.projectId : threadPicks.projectId;
+  const environmentId = target?.environmentId ?? null;
+  const presentation = useAtomValue(
+    environmentId ? environmentPresentations.presentationAtom(environmentId) : NO_PRESENTATION,
+  );
+  const linked = useLinkedAccountsForEnvironment(environmentId);
+  const selectedModes = useAtomValue(selectedExecutionModeAtom);
+  const serverDisclosures = useAtomValue(serverDisclosureCacheAtom);
+  const onlineHostIds = readOnlineEnvironmentIds();
+  const activeInstanceId = selection?.instanceId ?? current?.selection.instanceId;
+  const activeLinkedRef = activeInstanceId
+    ? linked.references.find((ref) => ref.consumerInstanceId === activeInstanceId)
+    : undefined;
+  const selectedMode = activeLinkedRef ? selectedModes[activeLinkedRef.grantId] : undefined;
+  const effectiveMode =
+    selectedMode ??
+    activeLinkedRef?.preferredExecutionMode ??
+    activeLinkedRef?.allowedExecutionModes[0];
+  const cachedServerDisclosure =
+    activeLinkedRef && effectiveMode
+      ? serverDisclosures[`${activeLinkedRef.grantId}:${effectiveMode}`]
+      : undefined;
+  useEffect(() => {
+    if (
+      environmentId === null ||
+      activeLinkedRef === undefined ||
+      effectiveMode === undefined ||
+      cachedServerDisclosure !== undefined ||
+      !isProviderPortabilityEnabled(config) ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationReadScope)
+    ) {
+      return;
+    }
+    const cacheKey = `${activeLinkedRef.grantId}:${effectiveMode}`;
+    let cancelled = false;
+    void runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.discloseExecutionLocation,
+      {
+        environmentId,
+        input: {
+          grantId: activeLinkedRef.grantId,
+          selectedMode: effectiveMode,
+          ...(projectId ? { projectId } : {}),
+        },
+      },
+      { reportFailure: false, reportDefect: false },
+    ).then((result) => {
+      if (!cancelled && result._tag === "Success") {
+        appAtomRegistry.set(serverDisclosureCacheAtom, {
+          ...appAtomRegistry.get(serverDisclosureCacheAtom),
+          [cacheKey]: result.value,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLinkedRef, cachedServerDisclosure, config, effectiveMode, environmentId, projectId]);
+  const executionLocation =
+    environmentId === null
+      ? null
+      : resolveExecutionLocationForSelection(
+          {
+            config,
+            instanceId: activeInstanceId,
+            consumerEnvironmentId: environmentId,
+            consumerLabel: presentation?.entry.target.label,
+            projectId,
+            linkedReferences: linked.references,
+            selectedMode: effectiveMode,
+            onlineHostIds,
+            serverDisclosure: cachedServerDisclosure,
+          },
+          m,
+        );
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
@@ -762,6 +942,7 @@ function ModelPickerContent() {
     toggleFavorite: () => {},
     setOption: () => {},
     setRuntimeMode: () => {},
+    setExecutionMode: () => {},
   });
   useLayoutEffect(() => {
     const applySelection = (next: ModelSelection) => {
@@ -829,6 +1010,35 @@ function ModelPickerContent() {
         }
         setComposerRuntimeMode(target, mode);
       },
+      setExecutionMode: (grantId, mode) => {
+        appAtomRegistry.set(selectedExecutionModeAtom, {
+          ...appAtomRegistry.get(selectedExecutionModeAtom),
+          [grantId]: mode,
+        });
+        if (target === null) return;
+        const typedGrantId = linked.references.find((ref) => ref.grantId === grantId)?.grantId;
+        if (typedGrantId === undefined) return;
+        void runAtomCommand(
+          appAtomRegistry,
+          portabilityCommands.discloseExecutionLocation,
+          {
+            environmentId: target.environmentId,
+            input: {
+              grantId: typedGrantId,
+              selectedMode: mode,
+              ...(projectId ? { projectId } : {}),
+            },
+          },
+          { reportFailure: false, reportDefect: false },
+        ).then((result) => {
+          if (result._tag === "Success") {
+            appAtomRegistry.set(serverDisclosureCacheAtom, {
+              ...appAtomRegistry.get(serverDisclosureCacheAtom),
+              [`${grantId}:${mode}`]: result.value,
+            });
+          }
+        });
+      },
     };
   });
 
@@ -854,7 +1064,9 @@ function ModelPickerContent() {
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
             left.data.iconUrl === right.data.iconUrl &&
-            left.data.icon === right.data.icon,
+            left.data.icon === right.data.icon &&
+            left.data.originBadge === right.data.originBadge &&
+            left.data.originTone === right.data.originTone,
           model: (left, right) =>
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
@@ -865,7 +1077,8 @@ function ModelPickerContent() {
             left.data.option.notice === right.data.option.notice &&
             left.data.selected === right.data.selected &&
             left.data.favorite === right.data.favorite &&
-            left.data.showProvider === right.data.showProvider,
+            left.data.showProvider === right.data.showProvider &&
+            left.data.originBadge === right.data.originBadge,
           legacyToggle: (left, right) =>
             left.data.providerKey === right.data.providerKey &&
             left.data.expanded === right.data.expanded,
@@ -885,6 +1098,9 @@ function ModelPickerContent() {
     currentInVisibleRail ? "1" : "0",
     runtimeMode,
     runtimeModes.map((choice) => choice.mode).join(","),
+    executionLocation
+      ? `${executionLocation.grantId}:${executionLocation.selectedMode}:${executionLocation.unavailableReason ?? ""}`
+      : "",
     descriptors
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
@@ -899,6 +1115,7 @@ function ModelPickerContent() {
     runtimeModes,
     currentModelLabel: current?.shortName ?? selection?.model ?? null,
     showModelSubtitle: !currentInVisibleRail,
+    executionLocation,
   };
 
   const railItems = [
@@ -955,6 +1172,16 @@ function ModelPickerContent() {
         },
       });
     } else if (activeGroup !== null) {
+      const groupOrigin = resolvePickerAccountOrigin(
+        {
+          config,
+          instanceId: activeGroup.providerKey as ProviderInstanceId,
+          environmentLabel: presentation?.entry.target.label,
+          linkedReferences: linked.references,
+          onlineHostIds,
+        },
+        m,
+      );
       mainItems.push({
         type: "header",
         key: `header:${activeGroup.providerKey}`,
@@ -963,6 +1190,15 @@ function ModelPickerContent() {
           driver: activeGroup.driver,
           iconUrl: activeGroup.providerIconUrl,
           icon: null,
+          ...(groupOrigin === null
+            ? {}
+            : {
+                originBadge: groupOrigin.badgeLabel,
+                originTone:
+                  groupOrigin.kind === "independent"
+                    ? ("independent" as const)
+                    : (groupOrigin.linkedStatus?.tone ?? ("muted" as const)),
+              }),
         },
       });
     }
@@ -982,6 +1218,18 @@ function ModelPickerContent() {
     });
   } else {
     for (const option of visible) {
+      const optionOrigin = showProviderOnRow
+        ? resolvePickerAccountOrigin(
+            {
+              config,
+              instanceId: option.selection.instanceId,
+              environmentLabel: presentation?.entry.target.label,
+              linkedReferences: linked.references,
+              onlineHostIds,
+            },
+            m,
+          )
+        : null;
       mainItems.push({
         type: "model",
         key: `model:${option.key}`,
@@ -990,6 +1238,7 @@ function ModelPickerContent() {
           selected: option.key === current?.key,
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
+          ...(optionOrigin === null ? {} : { originBadge: optionOrigin.badgeLabel }),
         },
       });
     }
@@ -1124,11 +1373,20 @@ let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
+const NO_PRESENTATION = Atom.make(null);
+
 function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+  if (
+    isProviderPortabilityEnabled(config) &&
+    readEnvironmentScope(target.environmentId, AuthOrchestrationReadScope)
+  ) {
+    void refreshAndReconcileLinkedAccounts(target.environmentId);
+  }
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(
