@@ -24,6 +24,7 @@ import type * as Stream from "effect/Stream";
 import type * as ProviderAdapter from "./ProviderAdapter.ts";
 import type { ProviderAuthController } from "./auth.ts";
 import type { ProviderDriverError } from "./errors.ts";
+import type { ProviderDriverPortability } from "./portability.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import type { ProviderUsageReader } from "./usage.ts";
@@ -152,6 +153,7 @@ export interface ProviderDriver<Config, R = never, UsageR = never> {
     input: ProviderDriverCreateInput<Config>,
   ) => Effect.Effect<ProviderInstance, ProviderDriverError, R | Scope.Scope>;
   readonly usage?: ProviderUsageReader<Config, UsageR>;
+  readonly portability?: ProviderDriverPortability<Config, R>;
 }
 
 export type AnyProviderDriver<R = never, UsageR = unknown> = ProviderDriver<any, R, UsageR>;

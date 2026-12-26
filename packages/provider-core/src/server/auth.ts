@@ -9,8 +9,13 @@ import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
+import type { ProviderAuthPortabilityInspection } from "./portability.ts";
+
 export interface ProviderAuthController {
   readonly credentialBinding?: { readonly owner: "provider" | "t3"; readonly key: string };
+  readonly inspectPortability?: (input?: {
+    readonly methodId?: string;
+  }) => Effect.Effect<ProviderAuthPortabilityInspection, ProviderSetupError>;
   readonly reconnectProfile?: (
     methodId: string,
   ) => Effect.Effect<ChatGptReconnectProfile | null, ProviderSetupError>;
