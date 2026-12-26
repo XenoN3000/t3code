@@ -1,0 +1,151 @@
+{
+  "note": "Frozen format v1 interoperability test fixture generated once using the frozen v1 KDF/AEAD profile and synthetic dummy data (dummy password: synthetic-test-password-v1). Never contains real credentials.",
+  "formatVersion": 1,
+  "frozenProfile": {
+    "kdf": {
+      "algorithm": "scrypt",
+      "costN": 32768,
+      "blockSizeR": 8,
+      "parallelizationP": 3,
+      "keyLengthBytes": 32
+    },
+    "aead": {
+      "algorithm": "aes-256-gcm",
+      "ivBytes": 12,
+      "authTagBytes": 16
+    }
+  },
+  "archiveDigest": "fd9a8c73a3ded936b87bfb574b00f94b455cac6c7a06c704315a1e209341a60a",
+  "envelope": {
+    "header": {
+      "magic": "T3ACCOUNTS",
+      "version": 1,
+      "kdf": {
+        "algorithm": "scrypt",
+        "costN": 32768,
+        "blockSizeR": 8,
+        "parallelizationP": 3,
+        "keyLengthBytes": 32,
+        "salt": "O8SjY8bfOPw6GVntQDwQbK42g57bQ+HnzaMjD2QOxLE="
+      },
+      "aead": {
+        "algorithm": "aes-256-gcm",
+        "iv": "bERucx1UyAwcnnyK",
+        "authTag": "vsCyxc0z0bCCCTXGugmRhw=="
+      },
+      "ciphertextLength": 2182
+    },
+    "ciphertext": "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"
+  },
+  "expectedPayload": {
+    "version": 1,
+    "exportedAt": "2026-12-26T00:00:00.000Z",
+    "sourceEnvironmentHint": {
+      "environmentId": "synthetic-env-src-v1",
+      "label": "Synthetic v1 Interop Fixture Host",
+      "os": "linux"
+    },
+    "entries": [
+      {
+        "archiveLocalId": "synthetic-config-only",
+        "driver": "codex",
+        "sourceInstanceIdHint": "codex-synthetic-config",
+        "authMethodId": "chatgpt",
+        "credentialOwner": "none",
+        "settings": {
+          "displayName": "Synthetic Config Only",
+          "enabled": true,
+          "defaultModel": "gpt-5.4"
+        },
+        "credential": {
+          "kind": "config_only"
+        }
+      },
+      {
+        "archiveLocalId": "synthetic-reusable-key",
+        "driver": "claudeCode",
+        "sourceInstanceIdHint": "claude-synthetic-key",
+        "authMethodId": "api-key",
+        "credentialOwner": "t3",
+        "settings": {
+          "displayName": "Synthetic Reusable Key",
+          "accentColor": "#6366f1",
+          "enabled": true,
+          "usageAccess": "allowed",
+          "defaultModel": "claude-sonnet-4-5",
+          "modelOptions": [
+            {
+              "id": "thinking",
+              "value": true
+            }
+          ],
+          "customModels": ["claude-sonnet-4-5"],
+          "endpoint": {
+            "origin": "https://router.synthetic.example",
+            "kind": "router"
+          },
+          "portableOptions": {
+            "mode": "synthetic"
+          }
+        },
+        "identityHint": {
+          "accountEmail": "synthetic-v1@example.invalid",
+          "workspaceId": "ws-synthetic-v1"
+        },
+        "credential": {
+          "kind": "reusable_secret",
+          "fields": {
+            "apiKey": "synthetic-dummy-api-key-v1-not-real"
+          }
+        },
+        "warmUpPreference": {
+          "model": "claude-sonnet-4-5",
+          "selected": false,
+          "warmOnStart": false,
+          "warmEvery5h": false,
+          "sortOrder": 0
+        }
+      },
+      {
+        "archiveLocalId": "synthetic-secret-ref",
+        "driver": "opencode",
+        "sourceInstanceIdHint": "opencode-synthetic-vault",
+        "authMethodId": "vault-ref",
+        "credentialOwner": "vault",
+        "settings": {
+          "displayName": "Synthetic Secret Ref",
+          "enabled": true
+        },
+        "credential": {
+          "kind": "external_reference",
+          "reference": {
+            "provider": "onepassword",
+            "reference": "op://SyntheticVault/OpenCode/synthetic-token"
+          },
+          "targetField": "apiKey",
+          "envVarName": "SYNTHETIC_OPENCODE_KEY"
+        },
+        "secretReferences": [
+          {
+            "reference": {
+              "provider": "onepassword",
+              "reference": "op://SyntheticVault/OpenCode/synthetic-token"
+            },
+            "targetField": "apiKey",
+            "envVarName": "SYNTHETIC_OPENCODE_KEY"
+          }
+        ],
+        "linkedAccountHint": {
+          "hostEnvironmentId": "synthetic-env-src-v1",
+          "hostLabel": "Synthetic Host",
+          "accountHint": "synthetic-linked@example.invalid",
+          "sourceInstanceId": "opencode-synthetic-vault",
+          "suggestedModes": ["host", "local_host_auth"]
+        }
+      }
+    ],
+    "warmUp": {
+      "sharedPrompt": "synthetic-ping"
+    }
+  }
+}
