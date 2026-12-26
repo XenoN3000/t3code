@@ -2,8 +2,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { BUILT_IN_EDITOR_IDS } from "@t3tools/contracts/editor";
 import {
-  BUILT_IN_EDITOR_IDS,
   PLUGIN_MANIFEST_FILENAME,
   PLUGIN_MANIFEST_MAX_BYTES,
   SAFE_PLUGIN_COMMAND_PATTERN,
@@ -16,8 +16,8 @@ import {
   type ServerPluginsCatalog,
   type ServerSetPluginEnabledInput,
   type ServerSetPluginEnabledResult,
-  type ServerSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
   manifestToPluginDescriptor,
   parsePluginManifestJson,

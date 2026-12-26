@@ -1,12 +1,12 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PluginCommandId,
   PluginId,
   PluginPanelId,
   PluginRelativeHtmlPath,
   type PluginDescriptor,
   type PluginDiagnostic,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

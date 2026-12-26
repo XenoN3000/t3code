@@ -1,12 +1,12 @@
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  WS_METHODS,
-  type ProviderDriverKind,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";

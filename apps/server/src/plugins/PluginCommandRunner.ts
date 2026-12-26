@@ -6,7 +6,7 @@ import {
   type PluginRunCommandInput,
   type PluginRunCommandResult,
   SAFE_PLUGIN_COMMAND_PATTERN,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import { buildPluginCommandArgv } from "@t3tools/shared/pluginManifest";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

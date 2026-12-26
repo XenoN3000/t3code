@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { PluginId, type ManagedPolicyLimits } from "@t3tools/contracts";
+import type { ManagedPolicyLimits } from "@t3tools/contracts/managedPolicy";
+import { PluginId } from "@t3tools/contracts/plugin";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";

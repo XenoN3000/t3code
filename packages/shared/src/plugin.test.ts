@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { type ExternalEditorDescriptor, type PluginCommandContribution } from "@t3tools/contracts";
+import type { ExternalEditorDescriptor } from "@t3tools/contracts/editor";
+import type { PluginCommandContribution } from "@t3tools/contracts/plugin";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

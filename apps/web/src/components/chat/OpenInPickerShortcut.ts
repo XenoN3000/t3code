@@ -1,11 +1,7 @@
-import {
-  buildRemoteOpenUrl,
-  mergeExternalEditors,
-  type EditorId,
-  type EnvironmentId,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { buildRemoteOpenUrl, mergeExternalEditors, type EditorId } from "@t3tools/contracts/editor";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
 

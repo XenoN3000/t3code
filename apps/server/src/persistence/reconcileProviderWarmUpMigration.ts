@@ -5,15 +5,40 @@ import * as SqlClient from "effect/sql/SqlClient";
 type MigrationRow = { readonly id: number; readonly name: string };
 
 export const LEGACY_PROVIDER_WARM_UP_ID = 174;
-export const PROVIDER_WARM_UP_MIGRATION_ID = 177;
+export const PROVIDER_WARM_UP_MIGRATION_ID = 186;
 
 const insertedMigrations = [
   [174, "DeletedThreadIndex", () => import("./Migrations/174_DeletedThreadIndex.ts")],
   [175, "RunProviderInstanceIndex", () => import("./Migrations/175_RunProviderInstanceIndex.ts")],
   [176, "WorkflowStepThreadIndexes", () => import("./Migrations/176_WorkflowStepThreadIndexes.ts")],
+  [
+    177,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/177_ProviderAutoUpdateReleases.ts"),
+  ],
+  [178, "ScheduledTaskCreatedFrom", () => import("./Migrations/178_ScheduledTaskCreatedFrom.ts")],
+  [179, "ContextHandoffWindowIndex", () => import("./Migrations/179_ContextHandoffWindowIndex.ts")],
+  [
+    180,
+    "ScopedMessageSearchThreadTriggers",
+    () => import("./Migrations/180_ScopedMessageSearchThreadTriggers.ts"),
+  ],
+  [181, "RefreshEscapeSearchText", () => import("./Migrations/181_RefreshEscapeSearchText.ts")],
+  [182, "WorkflowStepMessage", () => import("./Migrations/182_WorkflowStepMessage.ts")],
+  [
+    183,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/183_DeletedThreadCleanupClaims.ts"),
+  ],
+  [
+    184,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/184_LatestAuthoredMessageIndex.ts"),
+  ],
+  [185, "FewerEventIndexWrites", () => import("./Migrations/185_FewerEventIndexWrites.ts")],
 ] as const;
 
-// Earlier fork builds ran ProviderWarmUp as 174 before upstream claimed 174-176.
+// Earlier fork builds ran ProviderWarmUp as 174 before upstream claimed 174-185.
 function providerWarmUpStatus(
   history: ReadonlyArray<MigrationRow>,
 ): "renumber" | "invalid" | undefined {

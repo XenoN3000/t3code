@@ -5,8 +5,8 @@ import {
   REMOTE_CAPABLE_EDITOR_IDS,
   remoteSchemeForEditor,
   type ExternalEditorDescriptor,
-  type SystemSettingsPane,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
+import type { SystemSettingsPane } from "@t3tools/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

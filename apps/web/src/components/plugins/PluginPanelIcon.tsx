@@ -1,5 +1,6 @@
 import { pluginAssetResource } from "@t3tools/client-runtime/plugins";
-import type { EnvironmentId, PluginId, PluginRelativeIconPath } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PluginId, PluginRelativeIconPath } from "@t3tools/contracts/plugin";
 import { PuzzleIcon, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 

@@ -1,19 +1,18 @@
 import { T, useGT, Var } from "gt-react";
 import { findPluginById, findPluginPanel } from "@t3tools/client-runtime/plugins";
 import { useAtomValue } from "@effect/atom-react";
+import { EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { PluginId, PluginPanelId } from "@t3tools/contracts/plugin";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import type {
-  EditorId,
-  IssueTrackerKind,
-  PreviewAnnotationPayload,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
-  ThreadId,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { EnvironmentId, PluginId, PluginPanelId } from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

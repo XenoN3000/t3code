@@ -4,15 +4,20 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, ProjectId, ThreadId, type ServerConfig } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import { createThreadListEnvironmentsAtom } from "../../state/thread-list-environments";
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-import { buildThreadListRowItems, threadListRowsAreEqual } from "./threadList";
+import {
+  buildThreadListRowItems,
+  threadListRowsAreEqual,
+} from "@t3tools/client-runtime/state/thread-list";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
@@ -313,7 +318,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     ),
   );
   const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
-  const searchMatches = new Map<string, unknown>();
+  const searchMatches = new Map();
   const queuedThreadKeys = new Set<string>();
   const now = "2026-01-02T00:00:00.000Z";
 
@@ -527,7 +532,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   ];
 
   const pendingTasks: Parameters<typeof useThreadList>[0]["pendingTasks"] = [];
-  const searchMatches = new Map<string, unknown>();
+  const searchMatches = new Map();
   const queuedThreadKeys = new Set<string>();
   let latest: ReturnType<typeof useThreadList> | undefined;
   function Probe(props: {
@@ -864,7 +869,6 @@ it("manages Settled project folders independently from Active folders with pagin
       searchQuery: props.searchQuery ?? "",
       searchMatches: new Map(),
       settlementEnvironmentIds: envIds,
-      snoozeEnvironmentIds: envIds,
       pinReorderEnvironmentIds: envIds,
       activeReorderEnvironmentIds: envIds,
       queuedThreadKeys: new Set(),

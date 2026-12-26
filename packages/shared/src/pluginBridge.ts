@@ -1,11 +1,10 @@
+import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { EditorId } from "@t3tools/contracts/editor";
 import {
-  EditorId,
   PluginCommandId,
   PluginPermission,
   PluginRunCommandParams,
-  PositiveInt,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";

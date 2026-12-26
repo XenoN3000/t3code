@@ -1,16 +1,15 @@
-import {
-  type AssetResource,
-  type ExternalEditorDescriptor,
-  mergeExternalEditors,
-  type PluginDescriptor,
-  type PluginEditorDescriptor,
-  type PluginId,
-  type PluginPanelDescriptor,
-  type PluginPanelId,
-  type PluginPanelLocation,
-  type PluginRelativePath,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { type ExternalEditorDescriptor, mergeExternalEditors } from "@t3tools/contracts/editor";
+import type {
+  PluginDescriptor,
+  PluginEditorDescriptor,
+  PluginId,
+  PluginPanelDescriptor,
+  PluginPanelId,
+  PluginPanelLocation,
+  PluginRelativePath,
+} from "@t3tools/contracts/plugin";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
 export const EMPTY_PLUGINS: ReadonlyArray<PluginDescriptor> = [];
 export const EMPTY_PLUGIN_EDITORS: ReadonlyArray<PluginEditorDescriptor> = [];

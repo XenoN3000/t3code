@@ -10,7 +10,7 @@ import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
 import * as NodeUtil from "node:util";
-import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
+import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
@@ -25,7 +25,7 @@ import {
   migrationManifest,
   runMigrations,
 } from "./Migrations.ts";
-import ProviderWarmUp from "./Migrations/177_ProviderWarmUp.ts";
+import ProviderWarmUp from "./Migrations/186_ProviderWarmUp.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -213,6 +213,26 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("builds the latest authored message index past a malformed user message", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 183 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES ('broken', 'thread-a', 'user', 0, '2026-01-01', '2026-01-01', 'not json')
+      `;
+
+      yield* runMigrations({ toMigrationInclusive: 184 });
+
+      const indexes = yield* sql`PRAGMA index_list(orchestration_v2_projection_messages)`;
+      assert.include(
+        indexes.map((index) => index.name),
+        "orchestration_v2_projection_messages_latest_authored_idx",
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -268,7 +288,7 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("renumbers legacy 174_ProviderWarmUp to 177 while running 174-176", () =>
+  it.effect("renumbers legacy 174_ProviderWarmUp to 186 while running 174-185", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 173 });
@@ -298,11 +318,20 @@ describe("runMigrations", () => {
         [174, "DeletedThreadIndex"],
         [175, "RunProviderInstanceIndex"],
         [176, "WorkflowStepThreadIndexes"],
+        [177, "ProviderAutoUpdateReleases"],
+        [178, "ScheduledTaskCreatedFrom"],
+        [179, "ContextHandoffWindowIndex"],
+        [180, "ScopedMessageSearchThreadTriggers"],
+        [181, "RefreshEscapeSearchText"],
+        [182, "WorkflowStepMessage"],
+        [183, "DeletedThreadCleanupClaims"],
+        [184, "LatestAuthoredMessageIndex"],
+        [185, "FewerEventIndexWrites"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.deepStrictEqual(
-        yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id = 177`,
+        yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id = 186`,
         [{ created_at: "2026-12-21 00:00:00" }],
       );
       assert.deepStrictEqual(yield* sql`SELECT prompt FROM provider_warm_up_config WHERE id = 1`, [

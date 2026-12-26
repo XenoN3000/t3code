@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   EditorId,
   mergeExternalEditors,
-  type EnvironmentId,
   type ExternalEditorDescriptor,
-  type PluginEditorDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
+import type { PluginEditorDescriptor } from "@t3tools/contracts/plugin";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useRef } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -107,10 +107,10 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors,
   openInCwd,
   openInCwdIsFile = false,
-  presentation = "toolbar",
   compact = false,
   enableShortcut = true,
   displayMode = "toolbar",
+  presentation = "picker",
   fileManagerAction = "open",
 }: {
   environmentId: EnvironmentId;
@@ -118,10 +118,10 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
-  presentation?: "toolbar" | "menu";
   compact?: boolean;
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
+  presentation?: "picker" | "menu";
   fileManagerAction?: FileManagerAction;
 }) {
   const gt = useGT();
@@ -215,13 +215,11 @@ export const OpenInPicker = memo(function OpenInPicker({
   const editorItems = (
     <>
       {unavailableReason !== null ? (
-        <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-          {unavailableReason}
-        </MenuItem>
+        <MenuItem disabled>{unavailableReason}</MenuItem>
       ) : (
         <>
           {options.length === 0 && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+            <MenuItem disabled>
               <T>No installed editors found</T>
             </MenuItem>
           )}
@@ -254,7 +252,7 @@ export const OpenInPicker = memo(function OpenInPicker({
             </MenuItem>
           ))}
           {remote.mode === "remote-links" && !remoteHintSeen && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+            <MenuItem disabled>
               {environmentLabel !== null
                 ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`
                 : gt`Opens over SSH. Needs your key on this machine`}

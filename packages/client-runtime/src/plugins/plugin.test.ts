@@ -1,12 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  type AuthSessionState,
-  AuthSettingsWriteScope,
-  EnvironmentId,
-  type PluginDescriptor,
-  type ServerConfig,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { type AuthSessionState, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PluginDescriptor } from "@t3tools/contracts/plugin";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { PLUGIN_BRIDGE_CHANNEL, PLUGIN_BRIDGE_VERSION } from "@t3tools/shared/pluginBridge";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -14,7 +11,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,

@@ -1,4 +1,4 @@
-import type { PluginCsp } from "@t3tools/contracts";
+import type { PluginCsp } from "@t3tools/contracts/plugin";
 import {
   buildSandboxContentSecurityPolicy,
   DEFAULT_SANDBOX_CSP_MAX_DOMAIN_LENGTH,

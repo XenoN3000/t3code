@@ -1,4 +1,4 @@
-import { isLocalEditorFileUrl, type ExternalEditorDescriptor } from "@t3tools/contracts";
+import { isLocalEditorFileUrl, type ExternalEditorDescriptor } from "@t3tools/contracts/editor";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   inlineCodeFilePathCandidate,

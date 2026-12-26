@@ -2,12 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { resolveDefaultWarmUpModel } from "@t3tools/client-runtime/state/warm-up";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AuthOrchestrationReadScope,
   WARM_UP_DEFAULT_PROMPT,
   WARM_UP_MAX_PROMPT_CHARS,
-  type EnvironmentId,
-  type ProviderInstanceId,
   type WarmUpDeleteEntryInput,
   type WarmUpEntry,
   type WarmUpEntryId,
@@ -17,9 +17,9 @@ import {
   type WarmUpSetPromptInput,
   type WarmUpSnapshot,
   type WarmUpUpsertEntryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/warmUp";
 import { Link } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useLocale, useMessages, Var, type Msg } from "gt-react";
 import {
   AlertTriangleIcon,

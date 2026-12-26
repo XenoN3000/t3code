@@ -1,14 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  TextGenerationError,
-  WARM_UP_INTERVAL_MS,
-  WarmUpEntryId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { WARM_UP_INTERVAL_MS, WarmUpEntryId } from "@t3tools/contracts/warmUp";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as DateTime from "effect/DateTime";

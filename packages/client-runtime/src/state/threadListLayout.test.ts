@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -481,6 +482,7 @@ describe("buildThreadListItems", () => {
       hasQueuedMessages: false,
       canMoveUp: false,
       canMoveDown: false,
+      reorderSupported: true,
     };
     expect(
       threadListRowsAreEqual(rowBase, {

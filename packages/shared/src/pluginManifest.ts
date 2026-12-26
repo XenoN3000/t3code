@@ -13,7 +13,7 @@ import {
   PluginManifest,
   type PluginPanelDescriptor,
   type PluginRunCommandParamValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";

@@ -1,9 +1,9 @@
+import type { EditorId } from "@t3tools/contracts/editor";
 import type {
-  EditorId,
   PluginEditorDescriptor,
   PluginId,
   PluginRelativeIconPath,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import { Code2Icon, FolderClosedIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";

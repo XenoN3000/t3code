@@ -1,9 +1,9 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2GetSwarmBoardError,
   type OrchestrationV2GetSwarmBoardInput,
   type OrchestrationV2GetSwarmBoardResult,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

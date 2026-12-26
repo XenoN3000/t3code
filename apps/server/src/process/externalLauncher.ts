@@ -13,13 +13,15 @@ import {
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
   mergeExternalEditors,
-  SAFE_PLUGIN_COMMAND_PATTERN,
   type EditorId,
   type ExternalEditorDescriptor,
   type FileManagerRevealKind,
   type LaunchEditorInput,
+} from "@t3tools/contracts/editor";
+import {
+  SAFE_PLUGIN_COMMAND_PATTERN,
   type PluginEditorDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -57,7 +59,7 @@ export {
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
 export type { LaunchEditorInput };
 interface EditorLaunch {
   readonly editor: EditorId;

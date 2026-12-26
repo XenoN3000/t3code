@@ -1,7 +1,9 @@
 import { pluginAssetResource } from "@t3tools/client-runtime/plugins";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import type { EditorId, EnvironmentId, PluginEditorDescriptor } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { PluginEditorDescriptor } from "@t3tools/contracts/plugin";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";

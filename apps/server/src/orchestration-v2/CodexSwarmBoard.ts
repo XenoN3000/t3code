@@ -10,7 +10,7 @@ import type {
   OrchestrationV2SwarmMemberStatus,
   OrchestrationV2SwarmMessage,
   OrchestrationV2SwarmOverview,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 const MAX_MESSAGES = 500;

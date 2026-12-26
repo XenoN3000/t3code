@@ -12,7 +12,7 @@ import {
   type OlderSettledScope,
   type OlderSettledShelfEnvironment,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { appAtomRegistry } from "./registry.ts";

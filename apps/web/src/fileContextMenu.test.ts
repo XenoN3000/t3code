@@ -1,9 +1,6 @@
-import {
-  EnvironmentId,
-  PluginId,
-  type EditorId,
-  type PluginEditorDescriptor,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import { PluginId, type PluginEditorDescriptor } from "@t3tools/contracts/plugin";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useFileContextMenu } from "./fileContextMenu";
@@ -41,6 +38,7 @@ vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
 }));
+vi.mock("./components/files/useFileCopy", () => ({ useFileCopy: () => null }));
 vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));
 vi.mock(import("./remoteOpen"), async (original) => ({

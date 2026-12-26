@@ -24,17 +24,21 @@ import {
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
   EnvironmentId,
   MessageId,
+  ThreadId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   PluginId,
   PluginPanelId,
-  ProjectWriteFileError,
-  ThreadId,
   type PluginDescriptor,
   type PluginPanelDescriptor,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { MCP_APP_COLOR_SCHEME_PARAM } from "@t3tools/shared/mcpApp";
 import { isAbsolutePath } from "@t3tools/shared/path";

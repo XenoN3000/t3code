@@ -1,8 +1,8 @@
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/model";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveDefaultWarmUpModel } from "./warmUp.ts";

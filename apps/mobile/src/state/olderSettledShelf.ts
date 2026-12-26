@@ -13,8 +13,8 @@ import {
   type OlderSettledShelfEnvironment,
 } from "@t3tools/client-runtime/state/threads";
 import type { ThreadListSettledProjectFolder } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useMemo, useState } from "react";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -346,16 +346,4 @@ export function readUnloadedThreadCount(
       ),
     ),
   });
-}
-
-/** How many older settled threads one project has, loaded or not, kept current for render. */
-export function useOlderSettledCount(
-  project: { readonly environmentId: EnvironmentId; readonly id: ProjectId } | null,
-): number {
-  const older = useAtomValue(
-    project === null
-      ? NO_OLDER_SETTLED
-      : olderSettledThreads.olderSettledAtom(project.environmentId),
-  );
-  return project === null ? 0 : (older?.counts.get(project.id) ?? 0);
 }

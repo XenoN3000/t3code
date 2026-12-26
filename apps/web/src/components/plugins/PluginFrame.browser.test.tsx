@@ -1,13 +1,12 @@
 import { PluginBridgeHostError } from "@t3tools/client-runtime/plugins/host";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PluginId,
   PluginPanelId,
   PluginRelativeHtmlPath,
-  ThreadId,
   type PluginDescriptor,
   type PluginPanelDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { MCP_APP_COLOR_SCHEME_PARAM } from "@t3tools/shared/mcpApp";
 import {

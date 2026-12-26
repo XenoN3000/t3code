@@ -1,13 +1,13 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
 import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
   PluginId,
   PluginRelativeIconPath,
-  type EditorId,
   type PluginEditorDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 

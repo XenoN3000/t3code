@@ -4,19 +4,19 @@ import {
   type ConnectionTarget,
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   mergeExternalEditors,
   REMOTE_CAPABLE_EDITOR_IDS,
   remoteSchemeForEditor,
   type EditorId,
-  type EnvironmentId,
   type ExternalEditorDescriptor,
-  type PluginEditorDescriptor,
   type RemoteOpenTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
+import type { PluginEditorDescriptor } from "@t3tools/contracts/plugin";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtomValue } from "@effect/atom-react";
 
 import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetadata";

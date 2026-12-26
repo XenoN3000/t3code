@@ -1,10 +1,10 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2SwarmBoard,
   OrchestrationV2SwarmMember,
   OrchestrationV2SwarmMessage,
   OrchestrationV2SwarmOverview,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { part, plural, T, useGT, Var } from "gt-react";
 import {
   AlertTriangleIcon,

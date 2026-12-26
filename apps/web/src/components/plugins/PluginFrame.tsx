@@ -13,18 +13,16 @@ import {
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
+} from "@t3tools/contracts/auth";
+import { ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PluginDescriptor, PluginId, PluginPanelDescriptor } from "@t3tools/contracts/plugin";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
+import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  ProjectWriteFileError,
-  ThreadId,
-  type EditorId,
-  type EnvironmentId,
-  type PluginDescriptor,
-  type PluginId,
-  type PluginPanelDescriptor,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";

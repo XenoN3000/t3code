@@ -1,15 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type PluginDescriptor,
-  type PluginDiagnostic,
-  type PluginId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PluginDescriptor, PluginDiagnostic, PluginId } from "@t3tools/contracts/plugin";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Link } from "@tanstack/react-router";
 import { FolderOpenIcon, PuzzleIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";

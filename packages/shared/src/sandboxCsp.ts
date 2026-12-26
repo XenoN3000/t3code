@@ -1,5 +1,5 @@
 import * as Predicate from "effect/Predicate";
-import { PLUGIN_CSP_DOMAIN_PATTERN } from "@t3tools/contracts";
+import { PLUGIN_CSP_DOMAIN_PATTERN } from "@t3tools/contracts/plugin";
 
 export const DEFAULT_SANDBOX_CSP_MAX_DOMAINS = 16;
 export const DEFAULT_SANDBOX_CSP_MAX_DOMAIN_LENGTH = 256;

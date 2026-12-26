@@ -1,4 +1,4 @@
-import { PLUGIN_MANIFEST_FILENAME, PLUGIN_MANIFEST_MAX_BYTES } from "@t3tools/contracts";
+import { PLUGIN_MANIFEST_FILENAME, PLUGIN_MANIFEST_MAX_BYTES } from "@t3tools/contracts/plugin";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

@@ -1,9 +1,10 @@
 import { findPluginById, findPluginPanel } from "@t3tools/client-runtime/plugins";
-import { EnvironmentId, PluginId, PluginPanelId, type PluginDescriptor } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PluginId, PluginPanelId, type PluginDescriptor } from "@t3tools/contracts/plugin";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { Settings2Icon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";

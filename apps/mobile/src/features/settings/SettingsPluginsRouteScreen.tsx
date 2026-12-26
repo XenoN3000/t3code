@@ -2,13 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type PluginDescriptor,
-  type PluginDiagnostic,
-  type PluginId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PluginDescriptor, PluginDiagnostic, PluginId } from "@t3tools/contracts/plugin";
 import { useState } from "react";
 import { T, useGT, useMessages } from "gt-react-native";
 

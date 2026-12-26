@@ -1,14 +1,15 @@
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  isProviderTextGenerationCapable,
+} from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { isProviderTextGenerationCapable, type ServerProvider } from "@t3tools/contracts/server";
+import {
   WARM_UP_DEFAULT_PROMPT,
   WARM_UP_INTERVAL_MS,
   WarmUpEntryId,
   WarmUpEntryStatus,
   WarmUpError,
-  type ProviderDriverKind,
-  type ServerProvider,
   type WarmUpDeleteEntryInput,
   type WarmUpEntry,
   type WarmUpRunNowInput,
@@ -17,7 +18,7 @@ import {
   type WarmUpSetPromptInput,
   type WarmUpSnapshot,
   type WarmUpUpsertEntryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/warmUp";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

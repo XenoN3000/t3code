@@ -1,15 +1,14 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   WARM_UP_DEFAULT_PROMPT,
   WarmUpEntryId,
-  type ServerProvider,
   type WarmUpEntry,
   type WarmUpSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/warmUp";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

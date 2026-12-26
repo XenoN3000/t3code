@@ -6,7 +6,7 @@ import type {
   PluginPermission,
   PluginRunCommandParams,
   PluginRunCommandResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/plugin";
 import {
   createPluginBridgeContextNotification,
   createPluginBridgeErrorResponse,

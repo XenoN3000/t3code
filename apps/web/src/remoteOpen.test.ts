@@ -4,14 +4,11 @@ import {
   SshConnectionProfile,
   SshConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import {
-  buildRemoteOpenUrl,
-  EnvironmentId,
-  PluginId,
-  type PluginEditorDescriptor,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { buildRemoteOpenUrl } from "@t3tools/contracts/editor";
+import { PluginId, type PluginEditorDescriptor } from "@t3tools/contracts/plugin";
 import * as Option from "effect/Option";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

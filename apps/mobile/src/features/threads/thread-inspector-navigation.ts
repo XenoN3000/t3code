@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, type NavigationState } from "@react-navigation/native";
-import { PluginId, PluginPanelId } from "@t3tools/contracts";
+import { PluginId, PluginPanelId } from "@t3tools/contracts/plugin";
 import { createContext, use } from "react";
 
 import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
