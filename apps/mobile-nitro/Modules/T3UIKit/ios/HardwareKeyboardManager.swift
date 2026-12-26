@@ -65,6 +65,7 @@ public final class T3HardwareKeyboardManager {
     add("toggleSidebar", "\\", .command, "Toggle Sidebar")
     add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
+    add("providerPortability", "p", [.command, .shift, .alternate], "Provider Portability")
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
     }
