@@ -666,6 +666,45 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
   },
   configSchema: AcpRegistrySettings,
   defaultConfig: () => decodeSettings({}),
+  portability: {
+    disposition: "external_sign_in_required",
+    allowedConfigKeys: ["source", "agentId", "authMethodId", "distribution", "customModels"],
+    reasons: [
+      {
+        code: "provider_external_login",
+        message:
+          "ACP Registry and local ACP agents manage authentication externally without reading vendor credential stores; local commands and paths require destination setup.",
+        severity: "info",
+      },
+    ],
+    fallbackAlternatives: [
+      { kind: "sign_in", label: "Authenticate ACP agent on destination" },
+      { kind: "config_only_import", label: "Export safe configuration only" },
+    ],
+    methods: [
+      {
+        methodId: "acp-auth",
+        label: "ACP agent authentication",
+        credentialOwner: "provider",
+        credentialExportable: false,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "external_sign_in_required",
+        reasons: [
+          {
+            code: "provider_external_login",
+            message:
+              "ACP agents manage authentication externally without reading vendor credential stores.",
+            severity: "info",
+          },
+        ],
+        fallbackAlternatives: [
+          { kind: "sign_in", label: "Authenticate ACP agent on destination" },
+          { kind: "config_only_import", label: "Export safe configuration only" },
+        ],
+      },
+    ],
+  },
   create: Effect.fn("AcpRegistryDriver.create")(function* ({
     instanceId,
     displayName,

@@ -280,6 +280,32 @@ export const OpenCodeDriver: ProviderDriver<
   configSchema: OpenCodeSettings,
   defaultConfig: (): OpenCodeSettings => decodeOpenCodeSettings({}),
   usage: openCodeUsageReader,
+  portability: {
+    disposition: "config_only",
+    allowedConfigKeys: ["serverUrl", "customModels"],
+    declaredEndpoints: ({ config }) => {
+      const origin = config.serverUrl.trim();
+      if (origin.length === 0) return [];
+      return [
+        {
+          origin,
+          kind: isLocalOpenCodeServerUrl(origin) ? "local_service" : "external_server",
+        },
+      ];
+    },
+    reasons: [
+      {
+        code: "provider_external_login",
+        message:
+          "OpenCode model authentication is managed by the OpenCode CLI or server; a reachable server does not verify model credentials.",
+        severity: "info",
+      },
+    ],
+    fallbackAlternatives: [
+      { kind: "config_only_import", label: "Export safe configuration only" },
+      { kind: "sign_in", label: "Sign in or configure model auth on destination" },
+    ],
+  },
   create: Effect.fn("OpencodeDriver.create")(function* ({
     instanceId,
     displayName,

@@ -84,6 +84,46 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
   },
   configSchema: FxSettings,
   defaultConfig: (): FxSettings => decodeFxSettings({}),
+  portability: {
+    disposition: "config_only",
+    allowedConfigKeys: ["customModels"],
+    allowedOptionKeys: ["effort", "mode"],
+    reasons: [
+      {
+        code: "provider_external_login",
+        message:
+          "fx uses shared machine CLI credentials managed by fx; export preserves configuration without duplicating shared login.",
+        severity: "info",
+      },
+    ],
+    fallbackAlternatives: [
+      { kind: "config_only_import", label: "Export safe configuration only" },
+      { kind: "sign_in", label: "Sign in with fx CLI on destination" },
+    ],
+    methods: [
+      {
+        methodId: "cli-login",
+        label: "fx CLI login",
+        credentialOwner: "provider",
+        credentialExportable: false,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "config_only",
+        reasons: [
+          {
+            code: "provider_external_login",
+            message:
+              "fx uses shared machine CLI credentials managed by fx; export preserves configuration without duplicating shared login.",
+            severity: "info",
+          },
+        ],
+        fallbackAlternatives: [
+          { kind: "config_only_import", label: "Export safe configuration only" },
+          { kind: "sign_in", label: "Sign in with fx CLI on destination" },
+        ],
+      },
+    ],
+  },
   create: Effect.fn("FxDriver.create")(function* ({
     instanceId,
     displayName,
