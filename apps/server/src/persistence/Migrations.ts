@@ -15,6 +15,7 @@ import {
   formatDatabaseMigrationProgress,
 } from "@t3tools/shared/databaseMigrationLog";
 import {
+  findLegacyProviderWarmUpId,
   LEGACY_PROVIDER_WARM_UP_ID,
   PROVIDER_WARM_UP_MIGRATION_ID,
   reconciledProviderWarmUpHistory,
@@ -644,6 +645,10 @@ export function checkMigrationHistory(
         "Cannot upgrade V2 preview with unexpected later migrations. Start the build that wrote this database.",
     };
   }
+  const legacyWarmUpId =
+    throughId < PROVIDER_WARM_UP_MIGRATION_ID
+      ? undefined
+      : findLegacyProviderWarmUpId(previewHistory);
   const history =
     throughId < PROVIDER_WARM_UP_MIGRATION_ID
       ? previewHistory
@@ -651,7 +656,7 @@ export function checkMigrationHistory(
   if (history === null) {
     return {
       reason:
-        "Cannot renumber 174_ProviderWarmUp with unexpected later migrations. Start the build that wrote this database.",
+        "Cannot renumber legacy ProviderWarmUp migration with unexpected later migrations. Start the build that wrote this database.",
     };
   }
   const providerWarmUp = history !== previewHistory;
@@ -669,7 +674,12 @@ export function checkMigrationHistory(
   return {
     history,
     // Keep latest below BUILD_MIGRATION_HEAD while renumbering is pending so startup runs migrate.
-    latest: providerWarmUp ? LEGACY_PROVIDER_WARM_UP_ID - 1 : manifestCheckLatest,
+    latest:
+      providerWarmUp && typeof legacyWarmUpId === "number"
+        ? legacyWarmUpId - 1
+        : providerWarmUp
+          ? LEGACY_PROVIDER_WARM_UP_ID - 1
+          : manifestCheckLatest,
     preview: previewHistory !== recorded,
     providerWarmUp,
   };

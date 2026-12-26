@@ -307,7 +307,7 @@ describe("runMigrations", () => {
         { id: 174, name: "ProviderWarmUp" },
         { id: 175, name: "UnexpectedLater" },
       ]);
-      assert.include(invalid.reason ?? "", "Cannot renumber 174_ProviderWarmUp");
+      assert.include(invalid.reason ?? "", "Cannot renumber legacy ProviderWarmUp");
 
       assert.deepStrictEqual(yield* checkMigrations(), {
         latest: 173,
@@ -336,6 +336,55 @@ describe("runMigrations", () => {
       );
       assert.deepStrictEqual(yield* sql`SELECT prompt FROM provider_warm_up_config WHERE id = 1`, [
         { prompt: "custom warm-up" },
+      ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("renumbers legacy 177_ProviderWarmUp to 186 while running 177-185", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 176 });
+      yield* Migrator.make({})({
+        loader: Migrator.fromRecord({ "177_ProviderWarmUp": ProviderWarmUp }),
+      });
+      yield* sql`
+        UPDATE provider_warm_up_config SET prompt = 'custom warm-up 177' WHERE id = 1
+      `;
+      yield* sql`
+        UPDATE effect_sql_migrations SET created_at = '2026-12-22 00:00:00' WHERE migration_id = 177
+      `;
+
+      const invalid = checkMigrationHistory([
+        ...migrationManifest.filter(([id]) => id <= 176).map(([id, name]) => ({ id, name })),
+        { id: 177, name: "ProviderWarmUp" },
+        { id: 178, name: "UnexpectedLater" },
+      ]);
+      assert.include(invalid.reason ?? "", "Cannot renumber legacy ProviderWarmUp");
+
+      assert.deepStrictEqual(yield* checkMigrations(), {
+        latest: 176,
+        preview: false,
+        providerWarmUp: true,
+      });
+      assert.deepStrictEqual(yield* runMigrations(), [
+        [177, "ProviderAutoUpdateReleases"],
+        [178, "ScheduledTaskCreatedFrom"],
+        [179, "ContextHandoffWindowIndex"],
+        [180, "ScopedMessageSearchThreadTriggers"],
+        [181, "RefreshEscapeSearchText"],
+        [182, "WorkflowStepMessage"],
+        [183, "DeletedThreadCleanupClaims"],
+        [184, "LatestAuthoredMessageIndex"],
+        [185, "FewerEventIndexWrites"],
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(
+        yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id = 186`,
+        [{ created_at: "2026-12-22 00:00:00" }],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT prompt FROM provider_warm_up_config WHERE id = 1`, [
+        { prompt: "custom warm-up 177" },
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
