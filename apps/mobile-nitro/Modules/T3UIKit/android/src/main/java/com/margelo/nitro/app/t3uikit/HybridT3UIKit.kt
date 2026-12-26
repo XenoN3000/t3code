@@ -1690,6 +1690,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           else -> null
         }
       }
+      if ((event.isCtrlPressed || event.isMetaPressed) && event.isShiftPressed && event.isAltPressed) {
+        return when (event.keyCode) {
+          KeyEvent.KEYCODE_P -> "providerPortability"
+          else -> null
+        }
+      }
       val primaryMod = (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed
       if (!primaryMod) return null
       if (event.isShiftPressed) {
