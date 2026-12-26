@@ -71,6 +71,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isProviderPortabilityEnabled } from "../../state/providerPortability";
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -112,6 +113,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   wrapped: "star",
+  providerPortability: "person.crop.circle",
   archive: "archivebox",
   plugins: "cube",
   files: "doc.text",
@@ -311,6 +313,10 @@ export function CommandPalette(props: {
   );
   // Without providers, so a provider status push leaves the palette alone.
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const portabilityEnabled = useMemo(
+    () => Array.from(serverConfigs.values()).some((config) => isProviderPortabilityEnabled(config)),
+    [serverConfigs],
+  );
   const startTriage = useStartTriage();
   const draftEnvironmentId = useActiveNewTaskEnvironmentId();
   const triageEnvironmentId = pickTriageEnvironment({
@@ -390,6 +396,25 @@ export function CommandPalette(props: {
         searchTerms: ["connections", "server", "remote"],
         run: () => openSettings(navigation, "SettingsEnvironments"),
       },
+      ...(portabilityEnabled
+        ? [
+            {
+              key: "providerPortability",
+              kind: "action" as const,
+              title: gt`Provider portability & linked accounts`,
+              searchTerms: [
+                "export",
+                "import",
+                "t3accounts",
+                "linked",
+                "grants",
+                "handoff",
+                "providers",
+              ],
+              run: () => openSettings(navigation, "SettingsProviderAccounts"),
+            },
+          ]
+        : []),
       {
         key: "scheduledTasks",
         kind: "action",
@@ -652,6 +677,7 @@ export function CommandPalette(props: {
     canMoveThreads,
     canMoveWorkspace,
     navigation,
+    portabilityEnabled,
     projects,
     sidebarOrderedProjects,
     runCommand,
