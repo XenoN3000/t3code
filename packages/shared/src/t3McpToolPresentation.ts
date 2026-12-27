@@ -55,6 +55,12 @@ export type T3McpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
+  | "portability-status"
+  | "portability-linked-accounts"
+  | "portability-review"
+  | "portability-handoff"
+  | "portability-disclose"
+  | "portability-check"
   | "theme-read"
   | "theme-set"
   | "widget-set"
@@ -449,6 +455,30 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_environment_preferences_update: tool(
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
+  ),
+  t3_portability_status: tool(
+    ["Read", "Reading", "Read", "provider portability status"],
+    "portability-status",
+  ),
+  t3_portability_linked_accounts: tool(
+    ["List", "Listing", "Listed", "linked provider accounts"],
+    "portability-linked-accounts",
+  ),
+  t3_portability_request_review: tool(
+    ["Request", "Requesting", "Requested", "a private portability review"],
+    "portability-review",
+  ),
+  t3_portability_prepare_handoff: tool(
+    ["Prepare", "Preparing", "Prepared", "a single-owner account handoff"],
+    "portability-handoff",
+  ),
+  t3_portability_disclose_execution: tool(
+    ["Check", "Checking", "Checked", "linked execution location"],
+    "portability-disclose",
+  ),
+  t3_portability_check_execution: tool(
+    ["Verify", "Verifying", "Verified", "linked execution permission"],
+    "portability-check",
   ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),

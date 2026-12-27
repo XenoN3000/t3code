@@ -2,7 +2,16 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import {
+  ArchiveDigest,
+  PortabilityArchiveLocalId,
+  PortabilityOperationId,
+  PortabilityReviewId,
+  type PortabilityCommitInput,
+  type PortabilityCommitResult,
+  type PortabilityInspectionReview,
+} from "@t3tools/contracts/providerPortability";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -15,6 +24,7 @@ import { act, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
+  config: null as unknown as Atom.Writable<ServerConfig | null>,
   providerAuthQuery: null as unknown,
   providerAuth: null as ProviderAuthState | null,
   settings: null as unknown as UnifiedSettings,
@@ -28,6 +38,10 @@ const state = vi.hoisted(() => ({
   updateProvider: vi.fn(),
   uninstall: vi.fn(),
   acceptUrlAuth: vi.fn(),
+  listLinkedAccounts: vi.fn(),
+  inspectArchive: vi.fn(),
+  commitImport: vi.fn(),
+  cancelReview: vi.fn(),
   updateSettings: vi.fn(),
   updateModelPreferences: vi.fn(),
   mutateProviderInstance: vi.fn(),
@@ -40,7 +54,8 @@ vi.mock(import("../../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
-  const config = Atom.make(null);
+  const config = Atom.make<ServerConfig | null>(null).pipe(Atom.keepAlive);
+  state.config = config;
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
   const commandLabels = {
@@ -75,8 +90,39 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       update: state.updateProvider,
       uninstall: state.uninstall,
       "accept-url-auth": state.acceptUrlAuth,
+      "environment-data:linked-accounts:list": state.listLinkedAccounts,
+      "environment-data:provider-portability:inspect-archive": state.inspectArchive,
+      "environment-data:provider-portability:commit-import": state.commitImport,
+      "environment-data:provider-portability:cancel-review": state.cancelReview,
     })[command.label ?? ""] ?? vi.fn()) as never,
 }));
+vi.mock(import("../../state/providerPortability"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allow = Atom.make(true);
+  return {
+    ...actual,
+    portabilityCommands: {
+      ...actual.portabilityCommands,
+      exportArchive: {
+        ...actual.portabilityCommands.exportArchive,
+        permissionAtom: () => allow,
+      },
+      inspectArchive: {
+        ...actual.portabilityCommands.inspectArchive,
+        permissionAtom: () => allow,
+      },
+      commitImport: {
+        ...actual.portabilityCommands.commitImport,
+        permissionAtom: () => allow,
+      },
+      requestLinkedGrant: {
+        ...actual.portabilityCommands.requestLinkedGrant,
+        permissionAtom: () => allow,
+      },
+    },
+  };
+});
 vi.mock(import("~/localApi"), async (original) => {
   const api = { dialogs: { confirm: state.confirm } };
   return {
@@ -238,6 +284,17 @@ async function setup() {
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
+  state.listLinkedAccounts.mockReset().mockResolvedValue(
+    AsyncResult.success({
+      environmentId,
+      hostedGrants: [],
+      linkedReferences: [],
+    }),
+  );
+  state.inspectArchive.mockReset();
+  state.commitImport.mockReset();
+  state.cancelReview.mockReset().mockResolvedValue(AsyncResult.success({ cancelled: true }));
+  await act(async () => appAtomRegistry.set(state.config, null));
   await setProviders([]);
 }
 
@@ -513,5 +570,167 @@ describe("EnvironmentProviderSettings instance removal", () => {
         () => appAtomRegistry.get(providerManualRefreshStampAtom(environmentId))?.serverCheckedAt,
       )
       .toBe(concurrentCheckedAt);
+  });
+});
+
+describe("EnvironmentProviderSettings provider portability", () => {
+  it("gates portability UI on featureFlags.providerPortability and retries only unresolved import entries", async () => {
+    await setup();
+    await using _screen = await render(panel());
+    expect(page.getByRole("button", { name: "Export" }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Import" }).elements()).toHaveLength(0);
+    expect(page.getByText("Linked accounts & host grants").elements()).toHaveLength(0);
+
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: { capabilities: {} },
+        featureFlags: { providerPortability: true },
+      } as unknown as ServerConfig),
+    );
+    await expect.element(page.getByRole("button", { name: "Export" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Import" })).toBeVisible();
+    await expect.element(page.getByText("Linked accounts & host grants")).toBeVisible();
+
+    const localA = PortabilityArchiveLocalId.make("acct-a");
+    const localB = PortabilityArchiveLocalId.make("acct-b");
+    const digest = ArchiveDigest.make("a".repeat(64));
+    const makeReview = (reviewId: string): PortabilityInspectionReview => ({
+      reviewId: PortabilityReviewId.make(reviewId),
+      formatVersion: 1,
+      binding: {
+        sessionId: "sess-1" as never,
+        destinationEnvironmentId: environmentId,
+        archiveDigest: digest,
+        instanceRevisions: {},
+      },
+      inspectedAt: "2026-07-24T12:00:00.000Z",
+      expiresAt: "2099-07-24T12:00:00.000Z",
+      entries: [
+        {
+          archiveLocalId: localA,
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "Codex A",
+          disposition: "independent_reusable",
+          compatibility: "compatible",
+          conflictStatus: "none",
+          defaultResolution: "import_as_new",
+          allowedResolutions: ["skip", "import_as_new"],
+          hasCredential: true,
+          hasWarmUpPreference: false,
+          unavailableModels: [],
+          endpointReviewItems: [],
+          vaultReviewItems: [],
+          reasons: [],
+          fallbackAlternatives: [],
+        },
+        {
+          archiveLocalId: localB,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          displayName: "Claude B",
+          disposition: "independent_reusable",
+          compatibility: "compatible",
+          conflictStatus: "none",
+          defaultResolution: "import_as_new",
+          allowedResolutions: ["skip", "import_as_new"],
+          hasCredential: true,
+          hasWarmUpPreference: false,
+          unavailableModels: [],
+          endpointReviewItems: [],
+          vaultReviewItems: [],
+          reasons: [],
+          fallbackAlternatives: [],
+        },
+      ],
+      status: "active",
+    });
+
+    state.inspectArchive
+      .mockResolvedValueOnce(AsyncResult.success(makeReview("review-1")))
+      .mockResolvedValueOnce(AsyncResult.success(makeReview("review-2")));
+
+    const mixedResult: PortabilityCommitResult = {
+      operationId: PortabilityOperationId.make("op-1"),
+      reviewId: PortabilityReviewId.make("review-1"),
+      environmentId,
+      replayedFromIdempotency: false,
+      committedAt: "2026-07-24T12:01:00.000Z",
+      outcomes: [
+        {
+          archiveLocalId: localA,
+          driver: ProviderDriverKind.make("codex"),
+          status: "imported",
+          resolution: "import_as_new",
+          displayName: "Codex A",
+          verificationStatus: "verified",
+          recoveryState: "complete",
+          reasons: [],
+          fallbackAlternatives: [],
+        },
+        {
+          archiveLocalId: localB,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          status: "failed",
+          resolution: "import_as_new",
+          displayName: "Claude B",
+          verificationStatus: "unverified",
+          recoveryState: "requires_user_action",
+          error: { code: "verify_failed", message: "Timed out", retryable: true },
+          reasons: [],
+          fallbackAlternatives: [],
+        },
+      ],
+      errors: [],
+    };
+    state.commitImport
+      .mockResolvedValueOnce(AsyncResult.success(mixedResult))
+      .mockResolvedValueOnce(
+        AsyncResult.success({
+          ...mixedResult,
+          reviewId: PortabilityReviewId.make("review-2"),
+          outcomes: [
+            {
+              ...mixedResult.outcomes[1]!,
+              status: "imported",
+              verificationStatus: "verified",
+              recoveryState: "complete",
+            },
+          ],
+        }),
+      );
+
+    await userEvent.click(page.getByRole("button", { name: "Import" }));
+    const fileInput = page.getByLabelText("Choose .t3accounts archive file");
+    await userEvent.upload(
+      fileInput,
+      new File([new Uint8Array([1, 2, 3])], "team.t3accounts", {
+        type: "application/octet-stream",
+      }),
+    );
+    await userEvent.fill(page.getByLabelText("Archive password"), "correct-horse-battery");
+    await userEvent.click(page.getByRole("button", { name: "Inspect archive" }));
+    await expect.element(page.getByText("Review changes before importing")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Commit import" }));
+    await expect.element(page.getByText("Import completed with unresolved entries")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Retry unresolved only" }));
+    await expect.element(page.getByText("Retrying unresolved entries only")).toBeVisible();
+    await userEvent.upload(
+      page.getByLabelText("Choose .t3accounts archive file"),
+      new File([new Uint8Array([1, 2, 3])], "team.t3accounts", {
+        type: "application/octet-stream",
+      }),
+    );
+    await userEvent.fill(page.getByLabelText("Archive password"), "correct-horse-battery");
+    await userEvent.click(page.getByRole("button", { name: "Inspect archive" }));
+    await expect.element(page.getByText("Claude B")).toBeVisible();
+    expect(page.getByText("Codex A").elements()).toHaveLength(0);
+
+    await userEvent.click(page.getByRole("button", { name: "Retry unresolved entries" }));
+    await expect.element(page.getByText("Import complete")).toBeVisible();
+    const secondCommitCall = state.commitImport.mock.calls[1]?.[0] as {
+      readonly input: PortabilityCommitInput;
+    };
+    expect(secondCommitCall.input.decisions.map((d) => d.archiveLocalId)).toEqual([localB]);
   });
 });

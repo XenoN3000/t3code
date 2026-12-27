@@ -2716,6 +2716,36 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "portability-status":
+      label = done
+        ? resolve(msg("Checked account portability status"))
+        : resolve(msg("Checking account portability status"));
+      break;
+    case "portability-linked-accounts":
+      label = done
+        ? resolve(msg("Listed linked provider accounts"))
+        : resolve(msg("Listing linked provider accounts"));
+      break;
+    case "portability-review":
+      label = done
+        ? resolve(msg("Requested private portability review"))
+        : resolve(msg("Requesting private portability review"));
+      break;
+    case "portability-handoff":
+      label = done
+        ? resolve(msg("Prepared provider handoff request"))
+        : resolve(msg("Preparing provider handoff request"));
+      break;
+    case "portability-disclose":
+      label = done
+        ? resolve(msg("Checked linked execution location"))
+        : resolve(msg("Checking linked execution location"));
+      break;
+    case "portability-check":
+      label = done
+        ? resolve(msg("Checked linked account permission"))
+        : resolve(msg("Checking linked account permission"));
+      break;
   }
   return { label, failedCount };
 }

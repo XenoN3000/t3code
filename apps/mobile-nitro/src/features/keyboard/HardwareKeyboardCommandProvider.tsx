@@ -10,13 +10,16 @@ import {
   canToggleActiveInspector,
   canToggleActiveSidebar,
   goBackInActiveStack,
+  openAppLink,
   openNewChatWithDraft,
   openTabDetail,
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat } from "../../state/newChat.ts";
+import { isProviderPortabilityEnabled } from "../../state/providerPortability.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
@@ -55,6 +58,16 @@ export function HardwareKeyboardCommandProvider() {
     getHardwareKeyboardCommandRegistrationVersion,
     getHardwareKeyboardCommandRegistrationVersion,
   );
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const portabilityEnabled = useMemo(
+    () =>
+      [...presentations.values()].some(
+        (entry) =>
+          entry.connection.phase === "connected" &&
+          isProviderPortabilityEnabled(entry.serverConfig),
+      ),
+    [presentations],
+  );
   const splitControlsKey = useSyncExternalStore(
     subscribeTabSplitLayout,
     () => `${canToggleActiveSidebar() ? 1 : 0}:${canToggleActiveInspector() ? 1 : 0}`,
@@ -83,6 +96,7 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
+    if (portabilityEnabled) commands.add("providerPortability");
     if (
       activeRoute.name !== "Chats" &&
       activeRoute.name !== "OverflowChats" &&
@@ -103,8 +117,16 @@ export function HardwareKeyboardCommandProvider() {
       if (activeRoute.name !== "ThreadTerminal") commands.add("copyThreadReference");
     }
     return [...commands];
-    // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
-  }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
+    /* oxlint-disable react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots. */
+  }, [
+    activeRoute.name,
+    activeThreadRef,
+    paletteOpen,
+    portabilityEnabled,
+    registrationVersion,
+    splitControlsKey,
+  ]);
+  /* oxlint-enable react/memo-dependencies */
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
@@ -138,6 +160,13 @@ export function HardwareKeyboardCommandProvider() {
         return;
       }
 
+      if (command === "providerPortability") {
+        if (portabilityEnabled) {
+          openAppLink({ kind: "settings", screen: { name: "Providers" } });
+        }
+        return;
+      }
+
       if (command === "back") {
         goBackInActiveStack();
         return;
@@ -164,7 +193,7 @@ export function HardwareKeyboardCommandProvider() {
         openTabDetail("Chats", "ThreadReview", activeThreadRef);
       }
     },
-    [activeRoute.name, activeThreadRef, copyTarget],
+    [activeRoute.name, activeThreadRef, copyTarget, portabilityEnabled],
   );
 
   useEffect(() => {

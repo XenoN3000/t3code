@@ -68,9 +68,12 @@ import {
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnId,
   TurnItemId,
 } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
@@ -237,7 +240,38 @@ import {
   ProviderUploadFeedbackInput,
   ProviderUploadFeedbackResult,
 } from "./provider.ts";
-import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderInstanceMutation,
+} from "./providerInstance.ts";
+import {
+  LinkedAccountGrantDecisionInput,
+  LinkedAccountGrantId,
+  LinkedAccountGrantRequestInput,
+  LinkedAccountRevokeInput,
+  LinkedAccountUnlinkInput,
+  LinkedAccountUnlinkResult,
+  LinkedAccountsListResult,
+  LinkedExecutionLocationDisclosure,
+  LinkedExecutionMode,
+  LinkedLocalModelRunAuthorization,
+  LinkedProviderAccountGrant,
+  PROVIDER_PORTABILITY_WS_METHODS,
+  PortabilityCancelReviewInput,
+  PortabilityCommitInput,
+  PortabilityCommitResult,
+  PortabilityEligibilityListResult,
+  PortabilityError,
+  PortabilityExportSecretRequest,
+  PortabilityExportStatusResult,
+  PortabilityHandoffConfirmInput,
+  PortabilityHandoffOutcome,
+  PortabilityHandoffPrepareInput,
+  PortabilityHandoffReview,
+  PortabilityInspectSecretInput,
+  PortabilityInspectionReview,
+} from "./providerPortability.ts";
 import {
   IssueCandidates,
   IssueCandidatesInput,
@@ -2903,6 +2937,151 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const PortabilityRpcError = Schema.Union([PortabilityError, EnvironmentAuthorizationError]);
+
+const WsProviderPortabilityListEligibilityRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.listEligibility,
+  {
+    payload: Schema.Struct({
+      environmentId: Schema.optionalKey(EnvironmentId),
+    }),
+    success: PortabilityEligibilityListResult,
+    error: PortabilityRpcError,
+  },
+);
+
+const WsProviderPortabilityExportArchiveRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.exportArchive,
+  {
+    payload: PortabilityExportSecretRequest,
+    success: PortabilityExportStatusResult,
+    error: PortabilityRpcError,
+  },
+);
+
+const WsProviderPortabilityInspectArchiveRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.inspectArchive,
+  {
+    payload: PortabilityInspectSecretInput,
+    success: PortabilityInspectionReview,
+    error: PortabilityRpcError,
+  },
+);
+
+const WsProviderPortabilityCancelReviewRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.cancelReview,
+  {
+    payload: PortabilityCancelReviewInput,
+    success: PortabilityInspectionReview,
+    error: PortabilityRpcError,
+  },
+);
+
+const WsProviderPortabilityCommitImportRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.commitImport,
+  {
+    payload: PortabilityCommitInput,
+    success: PortabilityCommitResult,
+    error: PortabilityRpcError,
+  },
+);
+
+const WsProviderPortabilityPrepareHandoffRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff,
+  {
+    payload: PortabilityHandoffPrepareInput,
+    success: PortabilityHandoffReview,
+    error: PortabilityRpcError,
+  },
+);
+
+const WsProviderPortabilityConfirmHandoffRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff,
+  {
+    payload: PortabilityHandoffConfirmInput,
+    success: PortabilityHandoffOutcome,
+    error: PortabilityRpcError,
+  },
+);
+
+const WsLinkedAccountsListRpc = Rpc.make(PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts, {
+  payload: Schema.Struct({
+    environmentId: Schema.optionalKey(EnvironmentId),
+  }),
+  success: LinkedAccountsListResult,
+  error: PortabilityRpcError,
+});
+
+const WsLinkedAccountsRequestGrantRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant,
+  {
+    payload: LinkedAccountGrantRequestInput,
+    success: Schema.Array(LinkedProviderAccountGrant),
+    error: PortabilityRpcError,
+  },
+);
+
+const WsLinkedAccountsDecideGrantRpc = Rpc.make(PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant, {
+  payload: LinkedAccountGrantDecisionInput,
+  success: LinkedProviderAccountGrant,
+  error: PortabilityRpcError,
+});
+
+const WsLinkedAccountsRevokeGrantRpc = Rpc.make(PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant, {
+  payload: LinkedAccountRevokeInput,
+  success: LinkedProviderAccountGrant,
+  error: PortabilityRpcError,
+});
+
+const WsLinkedAccountsUnlinkRpc = Rpc.make(PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount, {
+  payload: LinkedAccountUnlinkInput,
+  success: LinkedAccountUnlinkResult,
+  error: PortabilityRpcError,
+});
+
+const WsLinkedAccountsDiscloseExecutionLocationRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation,
+  {
+    payload: Schema.Struct({
+      grantId: LinkedAccountGrantId,
+      consumerEnvironmentId: Schema.optionalKey(EnvironmentId),
+      selectedMode: LinkedExecutionMode,
+      consumerLabel: Schema.optionalKey(Schema.String),
+      projectId: Schema.optionalKey(ProjectId),
+      workspacePath: Schema.optionalKey(Schema.String),
+    }),
+    success: LinkedExecutionLocationDisclosure,
+    error: PortabilityRpcError,
+  },
+);
+
+const WsLinkedAccountsAuthorizeLocalModelRunRpc = Rpc.make(
+  PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun,
+  {
+    payload: Schema.Struct({
+      grantId: LinkedAccountGrantId,
+      consumerEnvironmentId: Schema.optionalKey(EnvironmentId),
+      hostEnvironmentId: Schema.optionalKey(EnvironmentId),
+      hostInstanceId: ProviderInstanceId,
+      bindingGeneration: PositiveInt,
+      runId: Schema.optionalKey(RunId),
+      threadId: ThreadId,
+      turnId: Schema.optionalKey(TurnId),
+      driver: ProviderDriverKind,
+      authMethodId: Schema.optionalKey(Schema.String),
+      approvedModel: Schema.String,
+      allowedModels: Schema.optionalKey(Schema.Array(Schema.String)),
+      hostConfiguredEndpointOrigin: Schema.optionalKey(Schema.String),
+      maxStreamingBytes: Schema.optionalKey(PositiveInt),
+      allowArbitraryUrls: Schema.optionalKey(Schema.Boolean),
+      allowHeaderForwarding: Schema.optionalKey(Schema.Boolean),
+      allowOnwardDelegation: Schema.optionalKey(Schema.Boolean),
+    }),
+    success: LinkedLocalModelRunAuthorization,
+    error: PortabilityRpcError,
+  },
+);
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3204,4 +3383,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsProviderPortabilityListEligibilityRpc,
+  WsProviderPortabilityExportArchiveRpc,
+  WsProviderPortabilityInspectArchiveRpc,
+  WsProviderPortabilityCancelReviewRpc,
+  WsProviderPortabilityCommitImportRpc,
+  WsProviderPortabilityPrepareHandoffRpc,
+  WsProviderPortabilityConfirmHandoffRpc,
+  WsLinkedAccountsListRpc,
+  WsLinkedAccountsRequestGrantRpc,
+  WsLinkedAccountsDecideGrantRpc,
+  WsLinkedAccountsRevokeGrantRpc,
+  WsLinkedAccountsUnlinkRpc,
+  WsLinkedAccountsDiscloseExecutionLocationRpc,
+  WsLinkedAccountsAuthorizeLocalModelRunRpc,
 ).middleware(RpcScopeAuthorization);

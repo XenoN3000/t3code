@@ -1,4 +1,9 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
+import type { PortabilityFallbackAlternative } from "@t3tools/contracts/providerPortability";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { CursorSettings } from "../settings.ts";
@@ -30,6 +35,7 @@ import {
   type ProviderDriver,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
+import type { ProviderDriverPortability } from "@t3tools/provider-core/server/portability";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -51,6 +57,136 @@ const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const isSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
 
 const DRIVER_KIND = ProviderDriverKind.make("cursor");
+const CURSOR_REDACTED_SENTINEL = "\u2022\u2022\u2022\u2022\u2022\u2022";
+
+const CURSOR_EXTERNAL_LOGIN_FALLBACKS: ReadonlyArray<PortabilityFallbackAlternative> = [
+  { kind: "sign_in", label: "Sign in with Grok Build on destination" },
+  { kind: "link_account", label: "Link this host account" },
+  { kind: "config_only_import", label: "Export safe configuration only" },
+];
+
+function projectCursorEndpoints(
+  config: CursorSettings,
+  environment: ProviderInstanceEnvironment | undefined,
+): ReadonlyArray<{ readonly origin: string; readonly kind: "custom_base_url" }> {
+  const envEndpoint = environment?.find(
+    (variable) => variable.name === "CURSOR_API_ENDPOINT",
+  )?.value;
+  const raw =
+    config.apiEndpoint?.trim() || (typeof envEndpoint === "string" ? envEndpoint.trim() : "");
+  if (!raw) return [];
+  const parsed = URL.parse(raw);
+  if (
+    parsed === null ||
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.origin === DEFAULT_CURSOR_API_ENDPOINT
+  ) {
+    return [];
+  }
+  return [{ origin: parsed.origin, kind: "custom_base_url" }];
+}
+
+function readCursorExplicitApiKey(
+  environment: ProviderInstanceEnvironment | undefined,
+): string | undefined {
+  const entry = environment?.find((variable) => variable.name === "CURSOR_API_KEY");
+  if (!entry || entry.valueRedacted === true || typeof entry.value !== "string") {
+    return undefined;
+  }
+  const trimmed = entry.value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed === CURSOR_REDACTED_SENTINEL ||
+    trimmed.includes(CURSOR_REDACTED_SENTINEL)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+const cursorPortability: ProviderDriverPortability<CursorSettings> = {
+  disposition: "external_sign_in_required",
+  allowedConfigKeys: ["customModels"],
+  allowedOptionKeys: [
+    "effort",
+    "reasoning",
+    "reasoning_effort",
+    "contextWindow",
+    "fastMode",
+    "thinking",
+  ],
+  declaredEndpoints: ({ config, environment }) => projectCursorEndpoints(config, environment),
+  reasons: [
+    {
+      code: "provider_external_login",
+      message:
+        "Grok Build browser sign-in is bound to this host session and cannot be exported; explicit instance-scoped CURSOR_API_KEY values can be exported separately.",
+      severity: "info",
+    },
+  ],
+  fallbackAlternatives: CURSOR_EXTERNAL_LOGIN_FALLBACKS,
+  methods: [
+    {
+      methodId: "api-key",
+      label: "Grok Build API key",
+      credentialOwner: "t3",
+      credentialExportable: true,
+      singleOwnerTransferSupported: false,
+      executionModes: ["host"],
+      disposition: "independent_reusable",
+      allowedExportEnvVarNames: ["CURSOR_API_KEY"],
+      reasons: [
+        {
+          code: "reusable_credential_supported",
+          message:
+            "Explicit instance-scoped CURSOR_API_KEY values can be exported in an encrypted archive; ambient environment variables and vendor CLI keychains are never exported.",
+          severity: "info",
+        },
+      ],
+      readEligibleCredential: ({ environment }) =>
+        Effect.sync(() => {
+          const apiKey = readCursorExplicitApiKey(environment);
+          return apiKey !== undefined
+            ? { kind: "reusable_secret" as const, fields: { CURSOR_API_KEY: apiKey } }
+            : null;
+        }),
+      applyRestoredCredential: ({ credential }) =>
+        Effect.sync(() => {
+          if (credential.kind !== "reusable_secret") return {};
+          const value =
+            credential.fields.CURSOR_API_KEY?.trim() || credential.fields.apiKey?.trim();
+          if (!value) return {};
+          return {
+            environment: [
+              {
+                name: ProviderInstanceEnvironmentVariableName.make("CURSOR_API_KEY"),
+                value,
+                sensitive: true,
+              },
+            ],
+          };
+        }),
+    },
+    {
+      methodId: "browser",
+      label: "Sign in with Grok Build",
+      credentialOwner: "t3",
+      credentialExportable: false,
+      singleOwnerTransferSupported: false,
+      executionModes: ["host"],
+      disposition: "external_sign_in_required",
+      reasons: [
+        {
+          code: "provider_external_login",
+          message:
+            "Grok Build browser sign-in creates a host-bound session credential and cannot be exported in a reusable archive.",
+          severity: "info",
+        },
+      ],
+      fallbackAlternatives: CURSOR_EXTERNAL_LOGIN_FALLBACKS,
+    },
+  ],
+};
 const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
   packageName: null,
@@ -65,11 +201,7 @@ export type CursorDriverEnv =
   | CursorSdk.CursorSdk
   | ProviderHost.ProviderHost;
 
-export const CursorDriver: ProviderDriver<
-  CursorSettings,
-  CursorDriverEnv,
-  CursorUsageAccounts.CursorUsageAccounts
-> = {
+export const CursorDriver = {
   driverKind: DRIVER_KIND,
   metadata: {
     displayName: "Grok Build",
@@ -77,6 +209,7 @@ export const CursorDriver: ProviderDriver<
   },
   configSchema: CursorSettings,
   defaultConfig: (): CursorSettings => decodeCursorSettings({}),
+  portability: cursorPortability,
   usage: {
     kind: "scan",
     provider: "cursor",
@@ -385,4 +518,8 @@ export const CursorDriver: ProviderDriver<
       textGeneration,
     } satisfies ProviderInstance;
   }),
-};
+} satisfies ProviderDriver<
+  CursorSettings,
+  CursorDriverEnv,
+  CursorUsageAccounts.CursorUsageAccounts
+>;

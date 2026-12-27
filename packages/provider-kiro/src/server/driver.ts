@@ -75,6 +75,45 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
   },
   configSchema: KiroSettings,
   defaultConfig: (): KiroSettings => decodeKiroSettings({}),
+  portability: {
+    disposition: "external_sign_in_required",
+    allowedConfigKeys: ["customModels"],
+    reasons: [
+      {
+        code: "provider_external_login",
+        message:
+          "Kiro CLI login is managed externally by kiro-cli; an installed executable does not verify authentication.",
+        severity: "info",
+      },
+    ],
+    fallbackAlternatives: [
+      { kind: "sign_in", label: "Sign in with Kiro CLI on destination" },
+      { kind: "config_only_import", label: "Export safe configuration only" },
+    ],
+    methods: [
+      {
+        methodId: "cli-login",
+        label: "Kiro CLI login",
+        credentialOwner: "provider",
+        credentialExportable: false,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "external_sign_in_required",
+        reasons: [
+          {
+            code: "provider_external_login",
+            message:
+              "Kiro CLI login is managed externally by kiro-cli; an installed executable does not verify authentication.",
+            severity: "info",
+          },
+        ],
+        fallbackAlternatives: [
+          { kind: "sign_in", label: "Sign in with Kiro CLI on destination" },
+          { kind: "config_only_import", label: "Export safe configuration only" },
+        ],
+      },
+    ],
+  },
   create: Effect.fn("KiroDriver.create")(function* ({
     instanceId,
     displayName,

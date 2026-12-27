@@ -2,8 +2,12 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { RegistryContext } from "@effect/atom-react";
-import { T, useGT, plural, part } from "gt-react";
+import type {
+  LinkedExecutionLocationDisclosure,
+  LinkedProviderAccountReference,
+} from "@t3tools/contracts/providerPortability";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   createContext,
   memo,
@@ -33,6 +37,15 @@ import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
 import { takeOpenTarget, useComposerMenuProps } from "./composerEventScope";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironments } from "../../state/environments";
+import {
+  isProviderPortabilityEnabled,
+  linkedReferencesByEnvAtom,
+  portabilityCommands,
+  reconcileEnvironmentLinkedAccounts,
+  resolvePickerAccountPresentation,
+  useProviderPortabilityEnabled,
+} from "../../state/providerPortability";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -137,19 +150,57 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
    */
   effortColumn?: ReactNode;
   footer?: ReactNode;
+  portabilityEnabled?: boolean;
+  linkedReferences?: ReadonlyArray<LinkedProviderAccountReference>;
+  environmentLabel?: string;
+  onlineHostIds?: ReadonlySet<EnvironmentId>;
+  executionDisclosure?: LinkedExecutionLocationDisclosure;
 }) {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
   const registry = useContext(RegistryContext);
+  const messages = useMessages();
+  const envPortabilityEnabled = useProviderPortabilityEnabled(props.environmentId);
+  const portabilityEnabled = props.portabilityEnabled ?? envPortabilityEnabled;
+  const linkedRefsByEnv = useAtomValue(linkedReferencesByEnvAtom);
+  const { environments } = useEnvironments();
+  const effectiveLinkedReferences =
+    props.linkedReferences ??
+    (props.environmentId ? (linkedRefsByEnv[props.environmentId] ?? []) : []);
+  const activeEnvironmentLabel =
+    props.environmentLabel ??
+    environments.find((env) => env.environmentId === props.environmentId)?.label;
+  const effectiveOnlineHostIds =
+    props.onlineHostIds ??
+    new Set(
+      environments
+        .filter((env) => env.connection.phase === "connected")
+        .map((env) => env.environmentId),
+    );
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  const listLinkedAccounts = useAtomCommand(portabilityCommands.listLinkedAccounts, {
     reportFailure: false,
   });
   const refreshModelCatalog = useEffectEvent(() => {
     const environmentId = props.environmentId;
     if (environmentId === null) return;
-    // An older server drops the field and probes every provider.
     const config = registry.get(serverEnvironment.configValueAtom(environmentId));
+    if (
+      (props.portabilityEnabled ?? isProviderPortabilityEnabled(config)) &&
+      props.linkedReferences === undefined
+    ) {
+      void listLinkedAccounts({ environmentId, input: {} }).then((result) => {
+        if (result._tag === "Success") {
+          reconcileEnvironmentLinkedAccounts(environmentId, result.value, {
+            onlineHostIds: effectiveOnlineHostIds,
+          });
+        }
+      });
+    }
+    // An older server drops the field and probes every provider.
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
     void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
   });
@@ -168,6 +219,20 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
+  const activeAccountPresentation =
+    activeEntry !== null && (portabilityEnabled || effectiveLinkedReferences.length > 0)
+      ? resolvePickerAccountPresentation({
+          entry: activeEntry,
+          linkedReferences: effectiveLinkedReferences,
+          environmentLabel: activeEnvironmentLabel,
+          onlineHostIds: effectiveOnlineHostIds,
+          resolve: messages,
+        })
+      : null;
+  const activeOriginBadge =
+    activeAccountPresentation?.account.kind === "linked"
+      ? activeAccountPresentation.account.badgeLabel
+      : null;
 
   const activeInstanceId = props.activeInstanceId;
   const selectedInstanceOptions = props.modelOptionsByInstance.get(activeInstanceId) ?? [];
@@ -297,6 +362,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     : undefined;
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
+    activeOriginBadge,
     props.triggerDetail,
     shortcutLabel,
   ]
@@ -350,6 +416,19 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
       onInstanceModelChange={handleInstanceModelChange}
+      {...(props.portabilityEnabled !== undefined
+        ? { portabilityEnabled: props.portabilityEnabled }
+        : {})}
+      {...(props.linkedReferences !== undefined
+        ? { linkedReferences: props.linkedReferences }
+        : {})}
+      {...(props.environmentLabel !== undefined
+        ? { environmentLabel: props.environmentLabel }
+        : {})}
+      {...(props.onlineHostIds !== undefined ? { onlineHostIds: props.onlineHostIds } : {})}
+      {...(props.executionDisclosure !== undefined
+        ? { executionDisclosure: props.executionDisclosure }
+        : {})}
       {...(docked
         ? {
             docked,
@@ -473,6 +552,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </SharedTooltipTrigger>
           )}
           {props.triggerSuffix}
+          {activeOriginBadge && !selectedEntries && props.triggerLabel === undefined ? (
+            <Badge variant="outline" size="sm">
+              {activeOriginBadge}
+            </Badge>
+          ) : null}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               <T context="badge on a model that cannot be selected">Unavailable</T>

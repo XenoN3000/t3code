@@ -15,6 +15,7 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthTerminalOperateScope,
   type AuthAccessStreamEvent,
@@ -58,6 +59,10 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  PROVIDER_PORTABILITY_WS_METHODS,
+  PortabilityError,
+} from "@t3tools/contracts/providerPortability";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
 import {
@@ -92,7 +97,6 @@ import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -137,6 +141,8 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import * as PortabilityRpcFacade from "./provider/portability/portabilityRpcFacade.ts";
+import * as PortabilityServerPorts from "./provider/portability/serverPorts.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -5273,4 +5279,110 @@ it.effect(
         assert.strictEqual(omittedVisibleCheckpointItem.filesOmitted, true);
       }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+const isPortabilityError = Schema.is(PortabilityError);
+
+it.effect("gates portability WS RPCs and config flag on FeatureFlags.providerPortability", () =>
+  Effect.gen(function* () {
+    const dispatched: Array<string> = [];
+    const makeClients = (
+      providerPortability: boolean,
+      scopes: ReadonlyArray<AuthEnvironmentScope>,
+    ) =>
+      Effect.gen(function* () {
+        const currentSession: EnvironmentAuth.AuthenticatedSession = {
+          sessionId: AuthSessionId.make("ws-portability-session"),
+          subject: "browser-session",
+          method: "browser-session-cookie",
+          scopes: [...scopes],
+        };
+        const transport = {
+          isLoopback: true,
+          isTls: false,
+          relayVerified: false,
+          peerVerified: false,
+        };
+        const baseSources = Layer.fresh(layerConfigSources);
+        const rpcServices = layerServerConfigRpcServices("ws-portability").pipe(
+          Layer.provideMerge(baseSources),
+        );
+        const facadeLayer = Layer.effect(
+          PortabilityRpcFacade.PortabilityRpcFacade,
+          Effect.map(PortabilityRpcFacade.PortabilityRpcFacade, (base) =>
+            PortabilityRpcFacade.PortabilityRpcFacade.of({
+              ...base,
+              dispatch: (req) =>
+                Effect.sync(() => {
+                  dispatched.push(req.method);
+                }).pipe(Effect.andThen(base.dispatch(req))),
+            }),
+          ),
+        ).pipe(
+          Layer.provide(PortabilityServerPorts.layer),
+          Layer.provide(FeatureFlags.layerTest({ providerPortability })),
+          Layer.provide(rpcServices),
+        );
+        const handlersLayer = Layer.mergeAll(
+          Ws.layerServerConfigWsRpc({
+            currentSession,
+            settingsClient: { secretReferences: true },
+          }),
+          Ws.layerPortabilityWsRpc({ currentSession, transport }),
+        ).pipe(
+          Layer.provide(FeatureFlags.layerTest({ providerPortability })),
+          Layer.provide(facadeLayer),
+          Layer.provide(rpcServices),
+        );
+        const authHandlers = Layer.mergeAll(
+          handlersLayer,
+          RpcAuthorization.layer(scopes),
+          RpcInstrumentation.makeRpcInstrumentationLayer({
+            userAgent: undefined,
+            surface: undefined,
+          }),
+        );
+        const configClient = yield* RpcTest.makeClient(Ws.ServerConfigWsRpcGroup).pipe(
+          Effect.provide(authHandlers),
+        );
+        const portabilityClient = yield* RpcTest.makeClient(Ws.PortabilityWsRpcGroup).pipe(
+          Effect.provide(authHandlers),
+        );
+        return { configClient, portabilityClient };
+      });
+
+    const flagOff = yield* makeClients(false, [
+      AuthOrchestrationReadScope,
+      AuthProvidersManageScope,
+    ]);
+    const offConfig = yield* flagOff.configClient[WS_METHODS.serverGetConfig]({});
+    assert.strictEqual(offConfig.featureFlags?.providerPortability, false);
+    const disabledError = yield* flagOff.portabilityClient[
+      PROVIDER_PORTABILITY_WS_METHODS.listEligibility
+    ]({}).pipe(Effect.flip);
+    assert.isTrue(isPortabilityError(disabledError));
+    if (isPortabilityError(disabledError)) {
+      assert.strictEqual(disabledError.reason, "unsupported_mode");
+    }
+    assert.deepEqual(dispatched, []);
+
+    const unauthorized = yield* makeClients(true, [AuthOrchestrationReadScope]);
+    const authError = yield* unauthorized.portabilityClient[
+      PROVIDER_PORTABILITY_WS_METHODS.listEligibility
+    ]({}).pipe(Effect.flip);
+    assert.strictEqual(authError._tag, "EnvironmentAuthorizationError");
+    assert.deepEqual(dispatched, []);
+
+    const authorized = yield* makeClients(true, [
+      AuthOrchestrationReadScope,
+      AuthProvidersManageScope,
+    ]);
+    const onConfig = yield* authorized.configClient[WS_METHODS.serverGetConfig]({});
+    assert.strictEqual(onConfig.featureFlags?.providerPortability, true);
+    const eligibility = yield* authorized.portabilityClient[
+      PROVIDER_PORTABILITY_WS_METHODS.listEligibility
+    ]({});
+    assert.strictEqual(eligibility.environmentId, "ws-portability");
+    assert.deepEqual(dispatched, [PROVIDER_PORTABILITY_WS_METHODS.listEligibility]);
+  }).pipe(Effect.scoped),
 );

@@ -9,6 +9,7 @@ import { PreviewTabId } from "@t3tools/contracts/preview";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Context from "effect/Context";
@@ -55,6 +56,7 @@ import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as PortabilityServerPorts from "../provider/portability/serverPorts.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as PullRequestProviderRegistry from "../pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
@@ -66,6 +68,7 @@ import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -2191,4 +2194,27 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("gates layerFlaggedPortabilityToolkit on FeatureFlags.providerPortability", () =>
+  Effect.gen(function* () {
+    const listNames = (providerPortability: boolean) =>
+      Effect.gen(function* () {
+        const mcp = yield* McpServer.McpServer;
+        return mcp.tools.map(({ tool }) => tool.name).sort();
+      }).pipe(
+        Effect.provide(
+          McpHttpServer.layerFlaggedPortabilityToolkit.pipe(
+            Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+            Layer.provide(PortabilityServerPorts.layer),
+            Layer.provide(FeatureFlags.layerTest({ providerPortability })),
+            Layer.provide(ToolFailures.layer),
+            Layer.provide(makeLayerMcpSupport("t3-mcp-portability-flag-")),
+          ),
+        ),
+      );
+
+    expect(yield* listNames(false)).toEqual([]);
+    expect(yield* listNames(true)).toContain("t3_portability_status");
+  }),
 );

@@ -34,6 +34,7 @@ import { providerPageStatus } from "@t3tools/client-runtime/provider-page-text";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ProviderSecretSetting } from "@t3tools/client-runtime/provider-secret-forms";
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
+import { formatLinkedAccountStatus } from "@t3tools/client-runtime/provider-portability";
 import { ProjectIconColor } from "@t3tools/contracts/project";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
@@ -54,6 +55,11 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import {
+  isProviderPortabilityEnabled,
+  portabilityCommands,
+  useLinkedAccountsForEnvironment,
+} from "../../state/providerPortability.ts";
 import { environmentSession } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -226,6 +232,9 @@ function ProviderDetail(props: {
     canSetProjectEnabled,
     setProjectEnabled,
   } = useProviderInstanceEditor(environment, instanceId, projectIds);
+  const portabilityEnabled = isProviderPortabilityEnabled(environment.serverConfig);
+  const linked = useLinkedAccountsForEnvironment(portabilityEnabled ? environmentId : null);
+  const canHandoff = useAtomValue(portabilityCommands.prepareHandoff.permissionAtom(environmentId));
   if (!row) {
     return (
       <ProviderPage>
@@ -309,6 +318,20 @@ function ProviderDetail(props: {
       : null;
 
   const signInKey = providerSignInKeyRow({ description, disabled, onOpenSecret: openSecret });
+  const linkedReference = portabilityEnabled
+    ? linked.references.find((ref) => ref.consumerInstanceId === instanceId)
+    : undefined;
+  const linkedPresentation =
+    linkedReference === undefined
+      ? null
+      : formatLinkedAccountStatus(
+          {
+            status: linkedReference.status,
+            hostLabel: linkedReference.hostLabel,
+            lastError: linkedReference.lastError,
+          },
+          m,
+        );
 
   // One array, not components of several sections: the page spaces and scrolls to its own children.
   const sections: ReadonlyArray<ReactNode> = [
@@ -392,6 +415,30 @@ function ProviderDetail(props: {
     ) : signInKey === null ? null : (
       <ProviderSignInKeySection key="account" signInKey={signInKey} />
     ),
+    portabilityEnabled && !locked && linkedPresentation !== null ? (
+      <GroupedSection key="portability-linked" title={m(msg("Account origin"))} separated>
+        <StatusRow
+          title={linkedPresentation.badge}
+          line={linkedPresentation.detail}
+          lineTone={linkedPresentation.tone === "error" ? "danger" : undefined}
+        />
+        <ActionRow
+          icon="link"
+          title={m(msg("Manage linked accounts"))}
+          onPress={() => navigation.push("ProviderPortabilityLinked", { environmentId })}
+        />
+      </GroupedSection>
+    ) : portabilityEnabled && !locked && provider && canHandoff ? (
+      <GroupedSection key="portability-handoff" separated>
+        <ActionRow
+          icon="arrow.left.arrow.right"
+          title={m(msg("Transfer account (handoff)"))}
+          onPress={() =>
+            navigation.push("ProviderPortabilityHandoff", { environmentId, instanceId })
+          }
+        />
+      </GroupedSection>
+    ) : null,
     <ProviderUsageAccess
       key="usage-access"
       instance={instance}

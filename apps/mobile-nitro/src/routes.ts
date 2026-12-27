@@ -353,6 +353,13 @@ export type SettingsRoutes = {
   /** One provider account on several environments, by the keys of its row. */
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
   Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
+  ProviderPortabilityExport: { readonly environmentId?: EnvironmentId } | undefined;
+  ProviderPortabilityImport: { readonly environmentId?: EnvironmentId } | undefined;
+  ProviderPortabilityLinked: { readonly environmentId?: EnvironmentId } | undefined;
+  ProviderPortabilityHandoff: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+  };
   ProviderModels: {
     readonly environmentId: EnvironmentId;
     readonly instanceId: ProviderInstanceId;

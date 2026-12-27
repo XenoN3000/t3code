@@ -35,8 +35,24 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ArchiveDigest,
+  PROVIDER_PORTABILITY_WS_METHODS,
+  PortabilityOperationId,
+  PortabilityTransferId,
+  T3_ACCOUNTS_FORMAT_VERSION,
+  T3_ACCOUNTS_MAX_ARCHIVE_BYTES,
+} from "@t3tools/contracts/providerPortability";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
@@ -47,7 +63,11 @@ import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as PortabilityRpcFacade from "./provider/portability/portabilityRpcFacade.ts";
+import * as PortabilityServerPorts from "./provider/portability/serverPorts.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerSettings from "./serverSettings.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -1792,4 +1812,258 @@ describe("plugin-asset sandbox and opaque-origin CORS", () => {
         }),
       ).pipe(Effect.provide(layerFileResponse)),
   );
+});
+
+const portabilityEnvId = EnvironmentId.make("env-http-portability-test");
+const layerPortabilityEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
+  getEnvironmentId: Effect.succeed(portabilityEnvId),
+  getDescriptor: Effect.succeed({
+    environmentId: portabilityEnvId,
+    label: "HTTP Portability Test",
+    platform: { os: "linux" as const, arch: "x64" as const },
+    serverVersion: "1.0.0",
+    capabilities: { repositoryIdentity: false },
+  }),
+});
+
+const layerPortabilityDownloadAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provideMerge(layerPortabilityEnv),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), { prefix: "http-portability-test-" }).pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  ),
+);
+
+describe("provider portability export download", () => {
+  const makeExportDownloadHarness = (options: {
+    readonly featureEnabled: boolean;
+    readonly overrideOversized?: boolean;
+  }) =>
+    Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const env = yield* ServerEnvironment.ServerEnvironment;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const instanceId = ProviderInstanceId.make("codex");
+      const basePorts = PortabilityServerPorts.layer.pipe(
+        Layer.provide(FeatureFlags.layerTest({ providerPortability: options.featureEnabled })),
+        Layer.provide(
+          ServerSettings.layerTest({
+            providerInstances: {
+              [instanceId]: {
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Codex",
+                enabled: true,
+              },
+            },
+          }).pipe(Layer.provide(ManagedPolicy.layerTest())),
+        ),
+        Layer.provide(ProviderRegistry.layerEmpty),
+        Layer.provide(Layer.succeed(ServerEnvironment.ServerEnvironment, env)),
+        Layer.provide(
+          ServerSecretStore.layer.pipe(
+            Layer.provide(ServerConfig.layer(serverConfig)),
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      const consumedOps: Array<string> = [];
+      const facadeLayer = Layer.effect(
+        PortabilityRpcFacade.PortabilityRpcFacade,
+        Effect.gen(function* () {
+          const base = yield* PortabilityRpcFacade.PortabilityRpcFacade;
+          const environmentId = yield* env.getEnvironmentId;
+          return PortabilityRpcFacade.PortabilityRpcFacade.of({
+            ...base,
+            consumeExportDownload: (input) => {
+              consumedOps.push(input.operationId);
+              if (options.overrideOversized) {
+                const payload = new Uint8Array(T3_ACCOUNTS_MAX_ARCHIVE_BYTES + 1);
+                return Effect.succeed({
+                  handle: {
+                    transferId: PortabilityTransferId.make("xfer-1"),
+                    kind: "download" as const,
+                    sessionId: input.sessionId,
+                    environmentId,
+                    digest: ArchiveDigest.make("a".repeat(64)),
+                    byteLength: payload.byteLength,
+                    header: {
+                      magic: "T3ACCOUNTS",
+                      version: T3_ACCOUNTS_FORMAT_VERSION,
+                      kdf: {
+                        algorithm: "scrypt",
+                        costN: 16_384,
+                        blockSizeR: 8,
+                        parallelizationP: 1,
+                        keyLengthBytes: 32,
+                        salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+                      },
+                      aead: {
+                        algorithm: "aes-256-gcm",
+                        iv: "AAAAAAAAAAAAAAAA",
+                        authTag: "AAAAAAAAAAAAAAAAAAAAAA==",
+                      },
+                      ciphertextLength: payload.byteLength,
+                    },
+                    status: "consumed" as const,
+                    createdAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+                    expiresAt: IsoDateTime.make("2026-01-01T00:05:00.000Z"),
+                  },
+                  archiveBytes: payload,
+                });
+              }
+              return base.consumeExportDownload(input);
+            },
+          });
+        }),
+      ).pipe(Layer.provide(basePorts));
+
+      const services = yield* Layer.build(
+        HttpRouter.serve(ServerHttp.layerProviderPortabilityExportRoute, {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(
+          Layer.provide(FeatureFlags.layerTest({ providerPortability: options.featureEnabled })),
+          Layer.provideMerge(facadeLayer),
+          Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
+          Layer.provide(Layer.succeed(ServerEnvironment.ServerEnvironment, env)),
+          Layer.provideMerge(NodeHttpServer.layerTest),
+        ),
+      );
+      return {
+        auth,
+        consumedOps,
+        facade: Context.get(services, PortabilityRpcFacade.PortabilityRpcFacade),
+        client: Context.get(services, HttpClient.HttpClient),
+      };
+    });
+
+  it.layer(layerPortabilityDownloadAuth)("route checks", (it) => {
+    it.effect("rejects downloads when providerPortability flag is disabled", () =>
+      Effect.gen(function* () {
+        const { auth, consumedOps, client } = yield* makeExportDownloadHarness({
+          featureEnabled: false,
+        });
+        const session = yield* auth.issueSession({ scopes: [AuthProvidersManageScope] });
+        const response = yield* client.execute(
+          HttpClientRequest.get(`${ServerHttp.PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/op-1`, {
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
+        );
+        expect(response.status).toBe(403);
+        expect(yield* response.json).toMatchObject({ reason: "unsupported_mode" });
+        expect(consumedOps).toEqual([]);
+      }),
+    );
+
+    it.effect("enforces auth and AuthProvidersManageScope before serving downloads", () =>
+      Effect.gen(function* () {
+        const { auth, consumedOps, client } = yield* makeExportDownloadHarness({
+          featureEnabled: true,
+        });
+        const unauthenticated = yield* client.execute(
+          HttpClientRequest.get(`${ServerHttp.PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/op-1`),
+        );
+        expect(unauthenticated.status).toBe(401);
+
+        const readOnly = yield* auth.issueSession({ scopes: [AuthOrchestrationReadScope] });
+        const forbidden = yield* client.execute(
+          HttpClientRequest.get(`${ServerHttp.PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/op-1`, {
+            headers: { authorization: `Bearer ${readOnly.token}` },
+          }),
+        );
+        expect(forbidden.status).toBe(403);
+        expect(consumedOps).toEqual([]);
+      }),
+    );
+
+    it.effect("rejects malformed or traversal operationIds and enforces size bounds", () =>
+      Effect.gen(function* () {
+        const { auth, consumedOps, client } = yield* makeExportDownloadHarness({
+          featureEnabled: true,
+        });
+        const session = yield* auth.issueSession({ scopes: [AuthProvidersManageScope] });
+        for (const badId of ["op..1", "foo%2fbar", "op%201", "bad!id", ".hidden"]) {
+          const res = yield* client.execute(
+            HttpClientRequest.get(
+              `${ServerHttp.PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/${badId}`,
+              { headers: { authorization: `Bearer ${session.token}` } },
+            ),
+          );
+          expect(res.status, badId).toBe(400);
+          expect(yield* res.json).toMatchObject({ reason: "invalid_archive" });
+        }
+        expect(consumedOps).toEqual([]);
+
+        const oversized = yield* makeExportDownloadHarness({
+          featureEnabled: true,
+          overrideOversized: true,
+        });
+        const oversizedRes = yield* oversized.client.execute(
+          HttpClientRequest.get(
+            `${ServerHttp.PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/op-too-big`,
+            { headers: { authorization: `Bearer ${session.token}` } },
+          ),
+        );
+        expect(oversizedRes.status).toBe(413);
+        expect(yield* oversizedRes.json).toMatchObject({ reason: "limit_exceeded" });
+      }),
+    );
+
+    it.effect("serves valid bounded .t3accounts archive with security headers", () =>
+      Effect.gen(function* () {
+        const { auth, consumedOps, facade, client } = yield* makeExportDownloadHarness({
+          featureEnabled: true,
+        });
+        const session = yield* auth.issueSession({
+          scopes: [AuthProvidersManageScope, AuthAccessWriteScope],
+        });
+        const opId = PortabilityOperationId.make("op-valid-1");
+        yield* facade.dispatch({
+          method: PROVIDER_PORTABILITY_WS_METHODS.exportArchive,
+          input: {
+            operationId: opId,
+            selections: [{ instanceId: ProviderInstanceId.make("codex") }],
+            password: "correct-horse-battery-staple",
+            acknowledgePasswordLossWarning: true,
+          },
+          caller: {
+            sessionId: session.sessionId,
+            scopes: [AuthProvidersManageScope, AuthAccessWriteScope],
+            interactiveConfirmed: true,
+          },
+          transport: {
+            isLoopback: true,
+            isTls: false,
+            relayVerified: false,
+            peerVerified: false,
+          },
+        });
+        const res = yield* client.execute(
+          HttpClientRequest.get(
+            `${ServerHttp.PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/${opId}`,
+            { headers: { authorization: `Bearer ${session.token}` } },
+          ),
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers["content-type"]).toBe("application/octet-stream");
+        expect(res.headers["cache-control"]).toBe("no-store");
+        expect(res.headers["pragma"]).toBe("no-cache");
+        expect(res.headers["x-content-type-options"]).toBe("nosniff");
+        expect(res.headers["content-security-policy"]).toBe("default-src 'none'; sandbox");
+        expect(res.headers["content-disposition"]).toBe(
+          'attachment; filename="provider-accounts-op-valid-1.t3accounts"',
+        );
+        const downloadedBytes = new Uint8Array(yield* res.arrayBuffer);
+        expect(downloadedBytes.byteLength).toBeGreaterThan(0);
+        expect(Number(res.headers["content-length"])).toBe(downloadedBytes.byteLength);
+        expect(consumedOps).toEqual([opId]);
+      }),
+    );
+  });
 });

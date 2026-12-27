@@ -73,6 +73,68 @@ export const MuseDriver: ProviderDriver<
   usage: museUsageReader,
   configSchema: MuseSettings,
   defaultConfig: () => decodeMuseSettings({}),
+  portability: {
+    disposition: "external_sign_in_required",
+    allowedConfigKeys: ["customModels"],
+    allowedExportEnvVarNames: ["META_API_KEY"],
+    reasons: [
+      {
+        code: "provider_external_login",
+        message:
+          "Muse Code CLI login is managed externally by muse; an installed executable does not verify authentication, and META_API_KEY is strictly instance-scoped.",
+        severity: "info",
+      },
+    ],
+    fallbackAlternatives: [
+      { kind: "sign_in", label: "Sign in with Muse Code CLI on destination" },
+      { kind: "config_only_import", label: "Export safe configuration only" },
+    ],
+    methods: [
+      {
+        methodId: "cli-login",
+        label: "Muse Code CLI login",
+        credentialOwner: "provider",
+        credentialExportable: false,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "external_sign_in_required",
+        reasons: [
+          {
+            code: "provider_external_login",
+            message:
+              "Muse Code CLI login is managed externally by muse; an installed executable does not verify authentication.",
+            severity: "info",
+          },
+        ],
+        fallbackAlternatives: [
+          { kind: "sign_in", label: "Sign in with Muse Code CLI on destination" },
+          { kind: "config_only_import", label: "Export safe configuration only" },
+        ],
+      },
+      {
+        methodId: "env-api-key",
+        label: "Instance META_API_KEY",
+        credentialOwner: "env",
+        credentialExportable: false,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "config_only",
+        allowedExportEnvVarNames: ["META_API_KEY"],
+        reasons: [
+          {
+            code: "ambient_credential_excluded",
+            message:
+              "Host META_API_KEY is stripped; only an explicit instance-scoped META_API_KEY or secret reference is recognized.",
+            severity: "info",
+          },
+        ],
+        fallbackAlternatives: [
+          { kind: "bind_secret_reference", label: "Bind secret reference on destination" },
+          { kind: "sign_in", label: "Sign in with Muse Code CLI on destination" },
+        ],
+      },
+    ],
+  },
   create: Effect.fn("MuseDriver.create")(function* ({
     instanceId,
     displayName,

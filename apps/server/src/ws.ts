@@ -95,6 +95,21 @@ import {
 } from "@t3tools/contracts/project";
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  PROVIDER_PORTABILITY_WS_METHODS,
+  PortabilityError,
+  type LinkedAccountUnlinkResult,
+  type LinkedAccountsListResult,
+  type LinkedExecutionLocationDisclosure,
+  type LinkedLocalModelRunAuthorization,
+  type LinkedProviderAccountGrant,
+  type PortabilityCommitResult,
+  type PortabilityEligibilityListResult,
+  type PortabilityExportStatusResult,
+  type PortabilityHandoffOutcome,
+  type PortabilityHandoffReview,
+  type PortabilityInspectionReview,
+} from "@t3tools/contracts/providerPortability";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
@@ -274,6 +289,8 @@ import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/s
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
+import * as PortabilityRpcFacade from "./provider/portability/portabilityRpcFacade.ts";
+import { derivePortabilityTransportContext } from "./provider/portability/serverPorts.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
@@ -1350,6 +1367,24 @@ export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 const PLUGINS_WS_RPC_TAGS = [WS_METHODS.pluginsRunCommand] as const;
 export const PluginsWsRpcGroup = pickServerWsRpcGroup(PLUGINS_WS_RPC_TAGS);
 
+const PORTABILITY_WS_RPC_TAGS = [
+  PROVIDER_PORTABILITY_WS_METHODS.listEligibility,
+  PROVIDER_PORTABILITY_WS_METHODS.exportArchive,
+  PROVIDER_PORTABILITY_WS_METHODS.inspectArchive,
+  PROVIDER_PORTABILITY_WS_METHODS.cancelReview,
+  PROVIDER_PORTABILITY_WS_METHODS.commitImport,
+  PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff,
+  PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff,
+  PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts,
+  PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant,
+  PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant,
+  PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant,
+  PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount,
+  PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation,
+  PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun,
+] as const;
+export const PortabilityWsRpcGroup = pickServerWsRpcGroup(PORTABILITY_WS_RPC_TAGS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1359,6 +1394,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
   ...PLUGINS_WS_RPC_TAGS,
+  ...PORTABILITY_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1368,7 +1404,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
   | (typeof TERMINAL_WS_RPC_TAGS)[number]
-  | (typeof PLUGINS_WS_RPC_TAGS)[number];
+  | (typeof PLUGINS_WS_RPC_TAGS)[number]
+  | (typeof PORTABILITY_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -2496,6 +2533,7 @@ export const layerServerConfigWsRpc = (options: {
           pastedSecretReferences: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
+            providerPortability: featureFlags.providerPortability,
           },
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
@@ -3465,6 +3503,121 @@ export const layerPluginsWsRpc = PluginsWsRpcGroup.toLayer(
   }),
 );
 
+export const layerPortabilityWsRpc = (options: {
+  readonly currentSession: EnvironmentAuth.AuthenticatedSession;
+  readonly transport: PortabilityRpcFacade.PortabilityRpcTransportContext;
+}) =>
+  PortabilityWsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const facade = yield* PortabilityRpcFacade.PortabilityRpcFacade;
+      const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+      const environmentId = yield* serverEnvironment.getEnvironmentId;
+      const featureFlagsOption = yield* Effect.serviceOption(FeatureFlags.FeatureFlags);
+      const isAutomated =
+        options.currentSession.subject === "mcp-client" ||
+        options.currentSession.subject === "scheduled-task" ||
+        options.currentSession.subject.startsWith("mcp-client");
+      const caller = {
+        sessionId: options.currentSession.sessionId,
+        subject: options.currentSession.subject,
+        callerKind: isAutomated ? ("automated" as const) : ("interactive_user" as const),
+        isAutomated,
+        interactiveConfirmed: !isAutomated,
+        scopes: options.currentSession.scopes,
+        environmentId,
+      };
+      const dispatch = <A>(
+        method: (typeof PORTABILITY_WS_RPC_TAGS)[number],
+        input: unknown,
+      ): Effect.Effect<A, PortabilityError> => {
+        if (!Option.exists(featureFlagsOption, (flags) => flags.providerPortability)) {
+          return Effect.fail(
+            new PortabilityError({
+              reason: "unsupported_mode",
+              message: "Provider account portability is disabled.",
+              retryable: false,
+            }),
+          );
+        }
+        return facade
+          .dispatch({
+            method,
+            input,
+            caller,
+            transport: options.transport,
+          })
+          .pipe(Effect.map((result) => result as A));
+      };
+
+      return PortabilityWsRpcGroup.of({
+        [PROVIDER_PORTABILITY_WS_METHODS.listEligibility]: (input) =>
+          dispatch<PortabilityEligibilityListResult>(
+            PROVIDER_PORTABILITY_WS_METHODS.listEligibility,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.exportArchive]: (input) =>
+          dispatch<PortabilityExportStatusResult>(
+            PROVIDER_PORTABILITY_WS_METHODS.exportArchive,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.inspectArchive]: (input) =>
+          dispatch<PortabilityInspectionReview>(
+            PROVIDER_PORTABILITY_WS_METHODS.inspectArchive,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.cancelReview]: (input) =>
+          dispatch<PortabilityInspectionReview>(
+            PROVIDER_PORTABILITY_WS_METHODS.cancelReview,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.commitImport]: (input) =>
+          dispatch<PortabilityCommitResult>(PROVIDER_PORTABILITY_WS_METHODS.commitImport, input),
+        [PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff]: (input) =>
+          dispatch<PortabilityHandoffReview>(PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff, input),
+        [PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff]: (input) =>
+          dispatch<PortabilityHandoffOutcome>(
+            PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts]: (input) =>
+          dispatch<LinkedAccountsListResult>(
+            PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant]: (input) =>
+          dispatch<ReadonlyArray<LinkedProviderAccountGrant>>(
+            PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant]: (input) =>
+          dispatch<LinkedProviderAccountGrant>(
+            PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant]: (input) =>
+          dispatch<LinkedProviderAccountGrant>(
+            PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount]: (input) =>
+          dispatch<LinkedAccountUnlinkResult>(
+            PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation]: (input) =>
+          dispatch<LinkedExecutionLocationDisclosure>(
+            PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation,
+            input,
+          ),
+        [PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun]: (input) =>
+          dispatch<LinkedLocalModelRunAuthorization>(
+            PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun,
+            input,
+          ),
+      });
+    }),
+  );
+
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
@@ -3473,6 +3626,12 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
+  portabilityTransport: PortabilityRpcFacade.PortabilityRpcTransportContext = {
+    isLoopback: false,
+    isTls: false,
+    relayVerified: false,
+    peerVerified: false,
+  },
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
@@ -3490,6 +3649,10 @@ const layerWsRpc = (
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
     layerPluginsWsRpc,
+    layerPortabilityWsRpc({
+      currentSession,
+      transport: portabilityTransport,
+    }),
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
@@ -5225,6 +5388,7 @@ export interface WsConnectionContext {
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly portabilityTransport?: PortabilityRpcFacade.PortabilityRpcTransportContext | undefined;
   readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation.RpcInstrumentation>;
 }
 
@@ -5308,6 +5472,7 @@ export const makeWsRoute = <E, R>(
               ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
             }
           : undefined,
+        portabilityTransport: derivePortabilityTransportContext(request),
         middleware,
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
@@ -5372,6 +5537,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const portabilityRpcFacade = yield* PortabilityRpcFacade.PortabilityRpcFacade;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5387,11 +5553,15 @@ export const layer = Layer.unwrap(
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,
+                  connection.portabilityTransport,
                 ),
               ),
             ).pipe(
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
+              Layer.provide(
+                Layer.succeed(PortabilityRpcFacade.PortabilityRpcFacade, portabilityRpcFacade),
+              ),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               // Installs outlive the connection that started them and lock across clients.

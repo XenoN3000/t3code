@@ -1,4 +1,5 @@
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { PROVIDER_PORTABILITY_WS_METHODS } from "@t3tools/contracts/providerPortability";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -309,6 +310,20 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [PROVIDER_PORTABILITY_WS_METHODS.listEligibility]: "providerPortability",
+  [PROVIDER_PORTABILITY_WS_METHODS.exportArchive]: "providerPortability",
+  [PROVIDER_PORTABILITY_WS_METHODS.inspectArchive]: "providerPortability",
+  [PROVIDER_PORTABILITY_WS_METHODS.cancelReview]: "providerPortability",
+  [PROVIDER_PORTABILITY_WS_METHODS.commitImport]: "providerPortability",
+  [PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff]: "providerPortability",
+  [PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff]: "providerPortability",
+  [PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts]: "linkedAccounts",
+  [PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant]: "linkedAccounts",
+  [PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant]: "linkedAccounts",
+  [PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant]: "linkedAccounts",
+  [PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount]: "linkedAccounts",
+  [PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation]: "linkedAccounts",
+  [PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun]: "linkedAccounts",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 /** Every RPC method name. A method tag outside this set is not a name from the code. */

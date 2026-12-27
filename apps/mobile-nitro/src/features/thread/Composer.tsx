@@ -93,6 +93,10 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
+import {
+  formatExecutionDisclosureLines,
+  resolveExecutionLocationForSelection,
+} from "../modelPicker/executionLocationDisclosure.ts";
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import {
   buildModelOptions,
@@ -100,6 +104,12 @@ import {
   isModelSelectionUnavailable,
 } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import {
+  readOnlineEnvironmentIds,
+  selectedExecutionModeAtom,
+  serverDisclosureCacheAtom,
+  useLinkedAccountsForEnvironment,
+} from "../../state/providerPortability.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
@@ -898,6 +908,42 @@ export const Composer = memo(function Composer(props: {
   const operateDenied = connected && !canOperate;
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
+  const linkedAccounts = useLinkedAccountsForEnvironment(environmentId);
+  const selectedExecutionModes = useAtomValue(selectedExecutionModeAtom);
+  const serverDisclosures = useAtomValue(serverDisclosureCacheAtom);
+  const envPresentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const activeInstanceId = picks.selection?.instanceId ?? picks.current?.selection.instanceId;
+  const activeLinkedRef = activeInstanceId
+    ? linkedAccounts.references.find((ref) => ref.consumerInstanceId === activeInstanceId)
+    : undefined;
+  const activeExecutionMode = activeLinkedRef
+    ? (selectedExecutionModes[activeLinkedRef.grantId] ??
+      activeLinkedRef.preferredExecutionMode ??
+      activeLinkedRef.allowedExecutionModes[0])
+    : undefined;
+  const activeServerDisclosure =
+    activeLinkedRef && activeExecutionMode
+      ? serverDisclosures[`${activeLinkedRef.grantId}:${activeExecutionMode}`]
+      : undefined;
+  const linkedExecutionSummary = resolveExecutionLocationForSelection(
+    {
+      config: picks.config,
+      instanceId: activeInstanceId,
+      consumerEnvironmentId: environmentId,
+      consumerLabel: envPresentation?.entry.target.label,
+      projectId: picks.projectId,
+      workspacePath: cwd ?? undefined,
+      linkedReferences: linkedAccounts.references,
+      selectedMode: activeExecutionMode,
+      onlineHostIds: linkedAccounts.enabled ? readOnlineEnvironmentIds() : undefined,
+      serverDisclosure: activeServerDisclosure,
+    },
+    m,
+  );
+  const linkedDisclosureLines =
+    linkedExecutionSummary === null
+      ? null
+      : formatExecutionDisclosureLines(linkedExecutionSummary, cwd ?? undefined, m);
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
@@ -1991,6 +2037,19 @@ export const Composer = memo(function Composer(props: {
           </Text>
         </Pressable>
       ) : null}
+      {linkedDisclosureLines === null ? null : (
+        <ComposerNotice
+          icon={
+            linkedDisclosureLines.unavailableReason !== null ? "exclamationmark.circle" : "link"
+          }
+          text={`${linkedDisclosureLines.title} · ${linkedDisclosureLines.checkoutLine}`}
+          detail={
+            linkedDisclosureLines.unavailableReason ??
+            `${linkedDisclosureLines.dataFlowLine} ${linkedDisclosureLines.credentialsLine}`
+          }
+          {...(linkedDisclosureLines.unavailableReason !== null ? { tone: "danger" as const } : {})}
+        />
+      )}
       {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
         <ComposerNotice
           icon="arrow.clockwise"

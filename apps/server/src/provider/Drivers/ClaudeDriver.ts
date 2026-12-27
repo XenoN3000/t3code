@@ -1,4 +1,13 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
+  type ProviderInstanceEnvironment,
+  type ProviderInstanceEnvironmentVariable,
+} from "@t3tools/contracts/providerInstance";
+import type {
+  PortabilityFallbackAlternative,
+  PortabilityReasonDetail,
+} from "@t3tools/contracts/providerPortability";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as Cache from "effect/Cache";
@@ -58,6 +67,10 @@ import {
   type ProviderDriver,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
+import type {
+  ProviderDriverPortability,
+  ProviderPortabilityMethodDeclaration,
+} from "@t3tools/provider-core/server/portability";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { enrichProviderSnapshotWithVersionAdvisory } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
@@ -73,12 +86,152 @@ import {
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
+import { customClaudeApiEndpointHost } from "./ClaudeSkills.ts";
+import { SECRET_REDACTED } from "../../settingsSecrets.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const CAPABILITIES_PROBE_TTL = Duration.minutes(5);
+const CLAUDE_EXPORTABLE_ENV_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
+
+const CLAUDE_EXTERNAL_LOGIN_FALLBACKS: ReadonlyArray<PortabilityFallbackAlternative> = [
+  { kind: "sign_in", label: "Sign in with Claude on destination" },
+  { kind: "link_account", label: "Link this host account" },
+  { kind: "config_only_import", label: "Export safe configuration only" },
+];
+
+function makeClaudeCliLoginMethod(
+  methodId: string,
+  label: string,
+  message: string,
+): ProviderPortabilityMethodDeclaration<ClaudeSettings> {
+  return {
+    methodId,
+    label,
+    credentialOwner: "provider",
+    credentialExportable: false,
+    singleOwnerTransferSupported: false,
+    executionModes: ["host"],
+    disposition: "external_sign_in_required",
+    reasons: [{ code: "provider_external_login", message, severity: "info" }],
+    fallbackAlternatives: CLAUDE_EXTERNAL_LOGIN_FALLBACKS,
+  };
+}
+
+function readClaudeExplicitApiCredential(
+  environment: ProviderInstanceEnvironment | undefined,
+): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const variable of environment ?? []) {
+    if (
+      !(CLAUDE_EXPORTABLE_ENV_VARS as ReadonlyArray<string>).includes(variable.name) ||
+      variable.valueRedacted === true ||
+      typeof variable.value !== "string"
+    ) {
+      continue;
+    }
+    const trimmed = variable.value.trim();
+    if (trimmed.length === 0 || trimmed === SECRET_REDACTED || trimmed.includes(SECRET_REDACTED)) {
+      continue;
+    }
+    fields[variable.name] = trimmed;
+  }
+  return fields;
+}
+
+function projectClaudeRouterEndpoints(
+  environment: ProviderInstanceEnvironment | undefined,
+): ReadonlyArray<{ readonly origin: string; readonly kind: "router" }> {
+  const raw = environment?.find((variable) => variable.name === "ANTHROPIC_BASE_URL")?.value;
+  if (typeof raw !== "string") return [];
+  const origin = raw.trim();
+  return customClaudeApiEndpointHost(origin) !== undefined ? [{ origin, kind: "router" }] : [];
+}
+
+const claudePortability: ProviderDriverPortability<ClaudeSettings> = {
+  disposition: "external_sign_in_required",
+  allowedConfigKeys: ["customModels", "autoCompactWindow", "idleCompaction"],
+  allowedOptionKeys: ["effort", "ultracode", "contextWindow", "fastMode"],
+  declaredEndpoints: ({ environment }) => projectClaudeRouterEndpoints(environment),
+  reasons: [
+    {
+      code: "provider_external_login",
+      message:
+        "Claude subscription and Console CLI logins are managed externally by the Claude Code CLI; explicit instance-scoped API keys can be exported separately.",
+      severity: "info",
+    } satisfies PortabilityReasonDetail,
+  ],
+  fallbackAlternatives: CLAUDE_EXTERNAL_LOGIN_FALLBACKS,
+  methods: [
+    {
+      methodId: "apiKey",
+      label: "Claude API key",
+      credentialOwner: "env",
+      credentialExportable: true,
+      singleOwnerTransferSupported: false,
+      executionModes: ["host"],
+      disposition: "independent_reusable",
+      allowedExportEnvVarNames: [...CLAUDE_EXPORTABLE_ENV_VARS],
+      reasons: [
+        {
+          code: "reusable_credential_supported",
+          message:
+            "Explicit instance-scoped Anthropic API credentials can be exported in an encrypted archive; ambient environment variables are never exported.",
+          severity: "info",
+        },
+      ],
+      readEligibleCredential: ({ environment }) =>
+        Effect.sync(() => {
+          const fields = readClaudeExplicitApiCredential(environment);
+          return Object.keys(fields).length > 0
+            ? { kind: "reusable_secret" as const, fields }
+            : null;
+        }),
+      applyRestoredCredential: ({ credential }) =>
+        Effect.sync(() => {
+          if (credential.kind !== "reusable_secret") return {};
+          const environment: Array<ProviderInstanceEnvironmentVariable> = [];
+          for (const name of CLAUDE_EXPORTABLE_ENV_VARS) {
+            const value = credential.fields[name]?.trim();
+            if (!value) continue;
+            environment.push({
+              name: ProviderInstanceEnvironmentVariableName.make(name),
+              value,
+              sensitive: true,
+            });
+          }
+          if (
+            !environment.some((variable) => variable.name === "ANTHROPIC_API_KEY") &&
+            credential.fields.apiKey?.trim()
+          ) {
+            environment.push({
+              name: ProviderInstanceEnvironmentVariableName.make("ANTHROPIC_API_KEY"),
+              value: credential.fields.apiKey.trim(),
+              sensitive: true,
+            });
+          }
+          return environment.length > 0 ? { environment } : {};
+        }),
+    },
+    makeClaudeCliLoginMethod(
+      "claudeai",
+      "Claude subscription",
+      "Claude subscription login is managed externally by the Claude Code CLI and cannot be exported.",
+    ),
+    makeClaudeCliLoginMethod(
+      "console",
+      "Anthropic Console",
+      "Anthropic Console login is managed externally by the Claude Code CLI and cannot be exported.",
+    ),
+    makeClaudeCliLoginMethod(
+      "sso",
+      "Single sign-on",
+      "Claude SSO login is managed externally by the Claude Code CLI and cannot be exported.",
+    ),
+  ],
+};
 
 const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilitiesProbe => {
   const result = { ...capabilities };
@@ -100,7 +253,7 @@ export type ClaudeDriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ServerConfig.ServerConfig;
 
-export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.Path> = {
+export const ClaudeDriver = {
   driverKind: DRIVER_KIND,
   metadata: {
     displayName: "Claude",
@@ -109,6 +262,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
   configSchema: ClaudeSettings,
   defaultConfig: (): ClaudeSettings => decodeClaudeSettings({}),
   usage: claudeUsageReader,
+  portability: claudePortability,
   create: Effect.fn("ClaudeDriver.create")(function* ({
     instanceId,
     displayName,
@@ -587,4 +741,4 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       auth,
     } satisfies ProviderInstance;
   }),
-};
+} satisfies ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.Path>;

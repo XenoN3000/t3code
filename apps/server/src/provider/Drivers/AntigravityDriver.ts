@@ -1,11 +1,25 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
+import type {
+  PortabilityExportedCredential,
+  PortabilityReasonDetail,
+} from "@t3tools/contracts/providerPortability";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { type ProviderInstallState, ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { AntigravitySettings } from "@t3tools/contracts/settings";
-import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import { AntigravitySettings, type AntigravityAuthMethod } from "@t3tools/contracts/settings";
+import { isSecretReference, settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import type {
+  ProviderPortabilityApplyCredentialInput,
+  ProviderPortabilityApplyCredentialResult,
+  ProviderPortabilityHookInput,
+  ProviderPortabilityValidationResult,
+} from "@t3tools/provider-core/server/portability";
 import {
   createProviderVersionAdvisory,
   homebrewOwnershipFromCommandPath,
@@ -106,6 +120,7 @@ import {
 import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
+import { SECRET_REDACTED } from "../../settingsSecrets.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
@@ -373,6 +388,194 @@ function refreshFailureDetail(cause: unknown) {
     : REFRESH_FAILED;
 }
 
+const ANTIGRAVITY_PORTABLE_CONFIG_KEYS = [
+  "authMethod",
+  "gcpProject",
+  "gcpLocation",
+  "customModels",
+] as const;
+
+const ANTIGRAVITY_ADC_EXCLUDED_REASON: PortabilityReasonDetail = {
+  code: "ambient_credential_excluded",
+  message:
+    "Application Default Credentials (ADC) files, host paths, and ambient environment credentials are excluded from export.",
+  severity: "info",
+};
+
+function isUsableAntigravitySecret(value: unknown): value is string {
+  if (typeof value !== "string" || value === SECRET_REDACTED || value.includes(SECRET_REDACTED)) {
+    return false;
+  }
+  return value.trim().length > 0;
+}
+
+function findInstanceEnvSecret(
+  environment: ProviderInstanceEnvironment | undefined,
+  envVarName: string,
+):
+  | { readonly kind: "literal"; readonly value: string }
+  | { readonly kind: "reference" }
+  | undefined {
+  let result:
+    | { readonly kind: "literal"; readonly value: string }
+    | { readonly kind: "reference" }
+    | undefined;
+  for (const variable of environment ?? []) {
+    if (variable.name !== envVarName) continue;
+    if (isSecretReference(variable.value)) {
+      result = { kind: "reference" };
+      continue;
+    }
+    if (variable.valueRedacted !== true && isUsableAntigravitySecret(variable.value)) {
+      result = { kind: "literal", value: variable.value.trim() };
+    }
+  }
+  return result;
+}
+
+function validateAntigravityKeyMethod(
+  methodId: Extract<AntigravityAuthMethod, "gemini-api-key" | "agent-platform">,
+  envVarName: "GEMINI_API_KEY" | "GOOGLE_API_KEY",
+  input: ProviderPortabilityHookInput<AntigravitySettings>,
+): Effect.Effect<ProviderPortabilityValidationResult> {
+  if (input.config?.authMethod !== undefined && input.config.authMethod !== methodId) {
+    return Effect.succeed({
+      status: "unverified",
+      reasons: [
+        {
+          code: "provider_external_login",
+          message: `Instance authMethod is configured as ${input.config.authMethod}, not ${methodId}.`,
+          severity: "info",
+        },
+      ],
+    });
+  }
+  if (isSecretReference(input.config?.apiKey)) {
+    return Effect.succeed({
+      status: "unverified",
+      reasons: [
+        {
+          code: "vault_reference_unresolved",
+          message:
+            "API key uses an external secret reference that is preserved as a descriptor without resolving its value.",
+          severity: "info",
+        },
+      ],
+    });
+  }
+  if (isUsableAntigravitySecret(input.config?.apiKey)) {
+    return Effect.succeed({ status: "valid" });
+  }
+  const envSecret = findInstanceEnvSecret(input.environment, envVarName);
+  if (envSecret?.kind === "literal") {
+    return Effect.succeed({ status: "valid" });
+  }
+  if (envSecret?.kind === "reference") {
+    return Effect.succeed({
+      status: "unverified",
+      reasons: [
+        {
+          code: "vault_reference_unresolved",
+          message: `${envVarName} uses an external secret reference that is preserved as a descriptor without resolving its value.`,
+          severity: "info",
+        },
+      ],
+    });
+  }
+  if (methodId === "agent-platform") {
+    return Effect.succeed({
+      status: "unverified",
+      reasons: [
+        {
+          code: "provider_external_login",
+          message:
+            "Agent Platform without an explicit Vertex AI API key relies on host Google Cloud / ADC credentials, which cannot be exported.",
+          severity: "info",
+        },
+        ANTIGRAVITY_ADC_EXCLUDED_REASON,
+      ],
+    });
+  }
+  return Effect.succeed({
+    status: "missing",
+    reasons: [
+      {
+        code: "ambient_credential_excluded",
+        message:
+          "No explicit instance-scoped Gemini API key is configured; ambient host environment keys are never exported.",
+        severity: "warning",
+      },
+    ],
+  });
+}
+
+function readAntigravityEligibleKey(
+  methodId: Extract<AntigravityAuthMethod, "gemini-api-key" | "agent-platform">,
+  envVarName: "GEMINI_API_KEY" | "GOOGLE_API_KEY",
+  input: ProviderPortabilityHookInput<AntigravitySettings>,
+): Effect.Effect<PortabilityExportedCredential | null> {
+  if (input.config?.authMethod !== undefined && input.config.authMethod !== methodId) {
+    return Effect.succeed(null);
+  }
+  if (isUsableAntigravitySecret(input.config?.apiKey)) {
+    return Effect.succeed({
+      kind: "reusable_secret",
+      fields: { apiKey: input.config.apiKey.trim() },
+    });
+  }
+  const envSecret = findInstanceEnvSecret(input.environment, envVarName);
+  if (envSecret?.kind === "literal") {
+    return Effect.succeed({
+      kind: "reusable_secret",
+      fields: { [envVarName]: envSecret.value },
+    });
+  }
+  return Effect.succeed(null);
+}
+
+function applyAntigravityRestoredKey(
+  envVarName: "GEMINI_API_KEY" | "GOOGLE_API_KEY",
+  input: ProviderPortabilityApplyCredentialInput<AntigravitySettings>,
+): Effect.Effect<ProviderPortabilityApplyCredentialResult<AntigravitySettings>> {
+  if (input.credential.kind === "external_reference") {
+    if (input.credential.envVarName === envVarName) {
+      return Effect.succeed({
+        environment: [
+          {
+            name: ProviderInstanceEnvironmentVariableName.make(envVarName),
+            value: input.credential.reference,
+            sensitive: true,
+          },
+        ],
+      });
+    }
+    if (input.credential.targetField === undefined || input.credential.targetField === "apiKey") {
+      return Effect.succeed({ config: { apiKey: input.credential.reference } });
+    }
+    return Effect.succeed({});
+  }
+  if (input.credential.kind !== "reusable_secret") {
+    return Effect.succeed({});
+  }
+  const directKey = input.credential.fields.apiKey ?? input.credential.fields.t3Credential;
+  if (isUsableAntigravitySecret(directKey)) {
+    return Effect.succeed({ config: { apiKey: directKey.trim() } });
+  }
+  const envKey = input.credential.fields[envVarName];
+  if (isUsableAntigravitySecret(envKey)) {
+    return Effect.succeed({
+      environment: [
+        {
+          name: ProviderInstanceEnvironmentVariableName.make(envVarName),
+          value: envKey.trim(),
+          sensitive: true,
+        },
+      ],
+    });
+  }
+  return Effect.succeed({});
+}
+
 export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
   | ProviderHost.ProviderHost
@@ -386,16 +589,165 @@ export type AntigravityDriverEnv =
   | Path.Path
   | ProviderEventLoggers.ProviderEventLoggers;
 
-export const AntigravityDriver: ProviderDriver<
-  AntigravitySettings,
-  AntigravityDriverEnv,
-  AntigravityUsage.AntigravityUsage
-> = {
+export const AntigravityDriver = {
   driverKind: DRIVER,
   metadata: { displayName: "Antigravity", supportsMultipleInstances: true },
   configSchema: AntigravitySettings,
   defaultConfig: () => decodeSettings({}),
   usage: AntigravityUsage.antigravityUsageReader,
+  portability: {
+    disposition: "external_sign_in_required",
+    allowedConfigKeys: ANTIGRAVITY_PORTABLE_CONFIG_KEYS,
+    allowedOptionKeys: ["thought_level"],
+    reasons: [
+      {
+        code: "provider_external_login",
+        message:
+          "Google and Enterprise Antigravity logins are managed externally; only explicit instance API keys and safe project settings are portable.",
+        severity: "info",
+      },
+      ANTIGRAVITY_ADC_EXCLUDED_REASON,
+    ],
+    fallbackAlternatives: [
+      { kind: "sign_in", label: "Sign in to Antigravity on destination" },
+      { kind: "link_account", label: "Link host Antigravity account" },
+      { kind: "config_only_import", label: "Export safe configuration only" },
+    ],
+    methods: [
+      {
+        methodId: "oauth-personal",
+        label: "Google account",
+        credentialOwner: "provider",
+        credentialExportable: false,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "external_sign_in_required",
+        allowedConfigKeys: ANTIGRAVITY_PORTABLE_CONFIG_KEYS,
+        reasons: [
+          {
+            code: "provider_external_login",
+            message:
+              "Google account sign-in is managed externally by the Antigravity CLI profile and cannot be exported into a reusable archive.",
+            severity: "info",
+          },
+          ANTIGRAVITY_ADC_EXCLUDED_REASON,
+        ],
+        fallbackAlternatives: [
+          { kind: "sign_in", label: "Sign in with Google on destination" },
+          { kind: "link_account", label: "Link host Antigravity account" },
+          { kind: "config_only_import", label: "Export safe configuration only" },
+        ],
+        validatePassive: () =>
+          Effect.succeed({
+            status: "unverified",
+            reasons: [
+              {
+                code: "provider_external_login",
+                message:
+                  "Google account credentials live in the host Antigravity profile and are not exported.",
+                severity: "info",
+              },
+            ],
+          }),
+      },
+      {
+        methodId: "oauth-business",
+        label: "Gemini Enterprise",
+        credentialOwner: "provider",
+        credentialExportable: false,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "external_sign_in_required",
+        allowedConfigKeys: ANTIGRAVITY_PORTABLE_CONFIG_KEYS,
+        reasons: [
+          {
+            code: "provider_external_login",
+            message:
+              "Gemini Enterprise login is managed externally by Google Cloud / Antigravity CLI; rebindable project and region settings are exported without credentials.",
+            severity: "info",
+          },
+          ANTIGRAVITY_ADC_EXCLUDED_REASON,
+        ],
+        fallbackAlternatives: [
+          { kind: "sign_in", label: "Sign in with Gemini Enterprise on destination" },
+          { kind: "link_account", label: "Link host Gemini Enterprise account" },
+          { kind: "config_only_import", label: "Export safe configuration only" },
+        ],
+        validatePassive: () =>
+          Effect.succeed({
+            status: "unverified",
+            reasons: [
+              {
+                code: "provider_external_login",
+                message:
+                  "Gemini Enterprise login is managed externally; host ADC and profile tokens are not exported.",
+                severity: "info",
+              },
+            ],
+          }),
+      },
+      {
+        methodId: "gemini-api-key",
+        label: "Gemini API key",
+        credentialOwner: "t3",
+        credentialExportable: true,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "independent_reusable",
+        allowedConfigKeys: ANTIGRAVITY_PORTABLE_CONFIG_KEYS,
+        allowedExportEnvVarNames: ["GEMINI_API_KEY"],
+        reasons: [
+          {
+            code: "reusable_credential_supported",
+            message:
+              "An explicit instance-scoped Gemini API key can be exported into an encrypted archive and restored on another host.",
+            severity: "info",
+          },
+          ANTIGRAVITY_ADC_EXCLUDED_REASON,
+        ],
+        fallbackAlternatives: [
+          { kind: "bind_secret_reference", label: "Bind secret reference on destination" },
+          { kind: "config_only_import", label: "Export safe configuration only" },
+        ],
+        validatePassive: (input) =>
+          validateAntigravityKeyMethod("gemini-api-key", "GEMINI_API_KEY", input),
+        readEligibleCredential: (input) =>
+          readAntigravityEligibleKey("gemini-api-key", "GEMINI_API_KEY", input),
+        applyRestoredCredential: (input) => applyAntigravityRestoredKey("GEMINI_API_KEY", input),
+      },
+      {
+        methodId: "agent-platform",
+        label: "Agent Platform (Vertex AI)",
+        credentialOwner: "t3",
+        credentialExportable: true,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "independent_reusable",
+        allowedConfigKeys: ANTIGRAVITY_PORTABLE_CONFIG_KEYS,
+        allowedExportEnvVarNames: ["GOOGLE_API_KEY"],
+        reasons: [
+          {
+            code: "reusable_credential_supported",
+            message:
+              "An explicit instance-scoped Vertex AI API key is exportable; when configured with project and region only, host ADC / cloud logins stay on the source host.",
+            severity: "info",
+          },
+          ANTIGRAVITY_ADC_EXCLUDED_REASON,
+        ],
+        fallbackAlternatives: [
+          { kind: "bind_secret_reference", label: "Bind secret reference on destination" },
+          { kind: "sign_in", label: "Configure Vertex AI or ADC on destination" },
+          { kind: "link_account", label: "Link host Antigravity account" },
+          { kind: "config_only_import", label: "Export safe configuration only" },
+        ],
+        validatePassive: (input) =>
+          validateAntigravityKeyMethod("agent-platform", "GOOGLE_API_KEY", input),
+        readEligibleCredential: (input) =>
+          readAntigravityEligibleKey("agent-platform", "GOOGLE_API_KEY", input),
+        applyRestoredCredential: (input) => applyAntigravityRestoredKey("GOOGLE_API_KEY", input),
+      },
+    ],
+  },
   create: Effect.fn("AntigravityDriver.create")(function* ({
     instanceId,
     displayName,
@@ -1423,4 +1775,8 @@ export const AntigravityDriver: ProviderDriver<
       refreshModels,
     } satisfies ProviderInstance;
   }),
-};
+} satisfies ProviderDriver<
+  AntigravitySettings,
+  AntigravityDriverEnv,
+  AntigravityUsage.AntigravityUsage
+>;

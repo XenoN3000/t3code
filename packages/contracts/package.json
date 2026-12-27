@@ -59,6 +59,7 @@
     "./provider": "./src/provider.ts",
     "./providerInstance": "./src/providerInstance.ts",
     "./providerPolicy": "./src/providerPolicy.ts",
+    "./providerPortability": "./src/providerPortability.ts",
     "./providerRuntime": "./src/providerRuntime.ts",
     "./providerSetup": "./src/providerSetup.ts",
     "./providerUsageLimits": "./src/providerUsageLimits.ts",

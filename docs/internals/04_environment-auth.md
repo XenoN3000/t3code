@@ -144,6 +144,28 @@ model.
   than an MCP tool. The same route mints a code that links another environment at a chosen access
   level, and the linking side's RPC requires the caller to hold that level's scopes.
 
+### Provider account portability and linked accounts
+
+Portability and linked-account operations span client permissions, host-to-host grants, and
+secret-bearing transfers; [`PortabilityAuthorization.ts`](../../apps/server/src/auth/PortabilityAuthorization.ts)
+enforces their shared trust boundaries alongside [`clientRpcPermissions.ts`](../../packages/contracts/src/clientRpcPermissions.ts)
+and [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+
+- **Separate authority for credentials and grants.** Viewing eligibility or reviewing an archive
+  requires `providers:manage`, whereas exporting credentials or secret references, handing off a
+  single-owner account, or requesting, deciding, revoking, or online-unlinking a linked grant also
+  requires `access:write` (and grant approval requires every scope in `approvedScopes`).
+- **Confidential, verified routes for secrets.** Credential exports, password-bearing archive
+  inspection, and handoffs fail closed with `insecure_transport` on plaintext non-loopback or
+  unverified routes; only loopback or TLS with a verified peer or verified relay is accepted.
+- **No self-approval or secret disclosure to automation.** `mcp-client`, scheduled tasks, and other
+  automated callers are limited to redacted status, permitted linked execution, and review
+  initiation; privileged actions require private interactive confirmation and never echo passwords,
+  archive bytes, or credentials in outputs or errors.
+- **No onward delegation.** Linked account grants are bound to the environment hosting the provider
+  account (`allowOnwardDelegation: false`), and every use intersects caller, host-policy, peer, and
+  grant scopes.
+
 ### Desktop frontend selection
 
 The [native picker](../../apps/desktop/src/window/DesktopFrontendPicker.ts) authorizes code and future edits to run with the desktop bridge and the existing app origin. Keep this decision outside renderer IPC, synced settings, deep links and agent tools. The desktop preference pins a canonical build folder or a development server origin and worktree public key. A URL alone cannot establish which checkout now owns a port.

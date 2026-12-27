@@ -85,6 +85,45 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
   usage: piUsageReader,
   configSchema: PiSettings,
   defaultConfig: (): PiSettings => decodePiSettings({}),
+  portability: {
+    disposition: "external_sign_in_required",
+    allowedConfigKeys: ["launchArgs", "customModels"],
+    reasons: [
+      {
+        code: "provider_external_login",
+        message:
+          "Pi CLI login is managed externally by pi; an installed executable does not verify authentication.",
+        severity: "info",
+      },
+    ],
+    fallbackAlternatives: [
+      { kind: "sign_in", label: "Sign in with Pi CLI on destination" },
+      { kind: "config_only_import", label: "Export safe configuration only" },
+    ],
+    methods: [
+      {
+        methodId: "cli-login",
+        label: "Pi CLI login",
+        credentialOwner: "provider",
+        credentialExportable: false,
+        singleOwnerTransferSupported: false,
+        executionModes: ["host"],
+        disposition: "external_sign_in_required",
+        reasons: [
+          {
+            code: "provider_external_login",
+            message:
+              "Pi CLI login is managed externally by pi; an installed executable does not verify authentication.",
+            severity: "info",
+          },
+        ],
+        fallbackAlternatives: [
+          { kind: "sign_in", label: "Sign in with Pi CLI on destination" },
+          { kind: "config_only_import", label: "Export safe configuration only" },
+        ],
+      },
+    ],
+  },
   create: Effect.fn("PiDriver.create")(function* ({
     instanceId,
     displayName,

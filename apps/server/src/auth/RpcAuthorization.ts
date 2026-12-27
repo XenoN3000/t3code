@@ -30,6 +30,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProjectMutation } from "@t3tools/contracts/project";
 import { ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
+import { PROVIDER_PORTABILITY_WS_METHODS } from "@t3tools/contracts/providerPortability";
 import { RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { SecretRequestAnswerInput, SecretStorePastedInput } from "@t3tools/contracts/secretRequest";
 import {
@@ -45,9 +46,37 @@ import type * as RpcGroup from "effect/rpc/RpcGroup";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
+type PortabilityRpcMethod =
+  (typeof PROVIDER_PORTABILITY_WS_METHODS)[keyof typeof PROVIDER_PORTABILITY_WS_METHODS];
+
+const portabilityRpcMethodSet = new Set<string>(Object.values(PROVIDER_PORTABILITY_WS_METHODS));
+
+const CLIENT_GUARDED_WS_RPC_SCOPES = Object.fromEntries(
+  Object.entries(CLIENT_GUARDED_RPC_SCOPES).filter(
+    ([method]) => !portabilityRpcMethodSet.has(method),
+  ),
+) as Omit<typeof CLIENT_GUARDED_RPC_SCOPES, PortabilityRpcMethod>;
+
+export const PORTABILITY_RPC_REQUIRED_SCOPES = {
+  [PROVIDER_PORTABILITY_WS_METHODS.listEligibility]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.exportArchive]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.inspectArchive]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.cancelReview]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.commitImport]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.prepareHandoff]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.confirmHandoff]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.listLinkedAccounts]: AuthOrchestrationReadScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.decideLinkedGrant]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.revokeLinkedGrant]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.unlinkLinkedAccount]: AuthProvidersManageScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation]: AuthOrchestrationOperateScope,
+  [PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun]: AuthOrchestrationOperateScope,
+} as const satisfies Readonly<Record<PortabilityRpcMethod, AuthEnvironmentScope>>;
 
 export const RPC_REQUIRED_SCOPES = {
-  ...CLIENT_GUARDED_RPC_SCOPES,
+  ...CLIENT_GUARDED_WS_RPC_SCOPES,
+  ...PORTABILITY_RPC_REQUIRED_SCOPES,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
@@ -285,14 +314,19 @@ export const RPC_REQUIRED_SCOPES = {
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
-  if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
-    throw new Error(`RPC method ${method} has no declared authorization scope.`);
+  if (Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
+    const requiredScope = RPC_REQUIRED_SCOPES[method as WsRpcMethod];
+    if (requiredScope !== undefined) {
+      return requiredScope;
+    }
   }
-  const requiredScope = RPC_REQUIRED_SCOPES[method as WsRpcMethod];
-  if (requiredScope === undefined) {
-    throw new Error(`RPC method ${method} has no declared authorization scope.`);
+  if (Object.hasOwn(PORTABILITY_RPC_REQUIRED_SCOPES, method)) {
+    const requiredScope = PORTABILITY_RPC_REQUIRED_SCOPES[method as PortabilityRpcMethod];
+    if (requiredScope !== undefined) {
+      return requiredScope;
+    }
   }
-  return requiredScope;
+  throw new Error(`RPC method ${method} has no declared authorization scope.`);
 }
 
 export const rpcAuthorizationError = (requiredScope: AuthEnvironmentScope) =>
@@ -348,10 +382,14 @@ const sendsProviderSignOutPrompt = (method: string, payload: unknown): boolean =
   }
 };
 
-const requiredScopesForRpcCall = (
+export const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
+  if (portabilityRpcMethodSet.has(method)) {
+    const guarded = clientRpcRequiredScopes(method, payload);
+    return guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];
+  }
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }

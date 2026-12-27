@@ -137,8 +137,20 @@ describe("searchSettings", () => {
       "days-before-auto-settle",
       "linked-environments",
       "agent-feedback",
+      "provider-linked-accounts",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
+
+    const withPortability = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+      hasProviderPortabilityEnvironment: true,
+    });
+    expect(withPortability.some((item) => item.id === "provider-linked-accounts")).toBe(true);
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {

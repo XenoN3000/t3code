@@ -275,6 +275,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   pickProjectFavicon: (initialPath) =>
     ipcRenderer.invoke(IpcChannels.PICK_PROJECT_FAVICON_CHANNEL, initialPath),
   pickThemeFiles: () => ipcRenderer.invoke(IpcChannels.PICK_THEME_FILES_CHANNEL, undefined),
+  pickProviderAccountsFile: () =>
+    ipcRenderer.invoke(IpcChannels.PICK_PROVIDER_ACCOUNTS_FILE_CHANNEL, undefined),
+  saveFile: (input) => ipcRenderer.invoke(IpcChannels.SAVE_PROVIDER_ACCOUNTS_FILE_CHANNEL, input),
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),
   showContextMenu: (items, position, source) =>
     ipcRenderer.invoke(IpcChannels.CONTEXT_MENU_CHANNEL, {

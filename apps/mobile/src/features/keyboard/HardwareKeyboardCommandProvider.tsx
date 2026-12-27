@@ -34,6 +34,10 @@ import {
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands";
 import { threadJumpHints } from "./threadKeyboardShortcuts";
+import { useAtomValue } from "@effect/atom-react";
+import { openSettings } from "../settings/settings-navigation";
+import { environmentPresentations } from "../../state/presentation";
+import { isProviderPortabilityEnabled } from "../../state/providerPortability";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 
 const EMPTY_COPY_FEEDBACK: GitActionProgress = {
@@ -111,10 +115,16 @@ export function HardwareKeyboardCommandProvider({
     getRegisteredHardwareKeyboardCommands,
     getRegisteredHardwareKeyboardCommands,
   );
+  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const portabilityEnabled = useMemo(
+    () => Array.from(serverConfigs.values()).some((config) => isProviderPortabilityEnabled(config)),
+    [serverConfigs],
+  );
   const enabledCommands = useMemo(() => {
     const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
     commands.add("newTask");
     commands.add("commandPalette");
+    if (portabilityEnabled) commands.add("providerPortability");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
         if (command.startsWith("thread.jump.")) commands.delete(command);
@@ -129,7 +139,7 @@ export function HardwareKeyboardCommandProvider({
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
     return [...commands];
-  }, [activeThreadRef, pathname, registeredCommands, navigation]);
+  }, [activeThreadRef, pathname, portabilityEnabled, registeredCommands, navigation]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
@@ -169,6 +179,12 @@ export function HardwareKeyboardCommandProvider({
         navigation.dispatch(selectWorkspaceDetail({ name: "Thread", params: { draft: {} } }));
         return;
       }
+      if (command === "providerPortability") {
+        if (portabilityEnabled) {
+          openSettings(navigation, "SettingsProviderAccounts");
+        }
+        return;
+      }
       if (command === "back") {
         // Beside a visible list, the first detail page has nothing to go back to.
         if (Platform.OS === "ios" && workspaceHasColumns() && firstWorkspaceDetailOpen(navigation))
@@ -196,7 +212,7 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [messages, copyTarget, navigation, pathname, showCopyFeedback],
+    [messages, copyTarget, navigation, pathname, portabilityEnabled, showCopyFeedback],
   );
 
   const palette = useMemo(
