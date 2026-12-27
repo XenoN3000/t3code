@@ -146,6 +146,8 @@ export function ProviderPortabilityExportSheet(props: {
     setSubmitting(true);
     setError(null);
     setStatusMessage(null);
+    const exportFileName = `${environment.label || "t3"}-accounts.t3accounts`;
+    const dialogTitle = gt`Save encrypted provider accounts`;
     try {
       const exit = await runAtomCommand(
         appAtomRegistry,
@@ -155,34 +157,33 @@ export function ProviderPortabilityExportSheet(props: {
       );
       if (exit._tag !== "Success") {
         setError(gt`Export failed. Verify your selection and password and try again.`);
-        return;
-      }
-      const status = asExportStatusResult(exit.value);
-      if (!status) {
-        setError(gt`Export completed without a downloadable archive reference.`);
-        return;
-      }
-      const bytes = await downloadPortabilityExportArchive({
-        prepared,
-        operationId: status.operationId,
-      });
-      const shared = await saveAndSharePortabilityArchive({
-        fileName: `${environment.label || "t3"}-accounts.t3accounts`,
-        bytes,
-        dialogTitle: gt`Save encrypted provider accounts`,
-      });
-      if (shared.shared) {
-        setStatusMessage(gt`Encrypted .t3accounts archive exported.`);
-        handlePasswordChange("");
-        setConfirmPassword("");
       } else {
-        setStatusMessage(gt`Export cancelled.`);
+        const status = asExportStatusResult(exit.value);
+        if (!status) {
+          setError(gt`Export completed without a downloadable archive reference.`);
+        } else {
+          const bytes = await downloadPortabilityExportArchive({
+            prepared,
+            operationId: status.operationId,
+          });
+          const shared = await saveAndSharePortabilityArchive({
+            fileName: exportFileName,
+            bytes,
+            dialogTitle,
+          });
+          if (shared.shared) {
+            setStatusMessage(gt`Encrypted .t3accounts archive exported.`);
+            handlePasswordChange("");
+            setConfirmPassword("");
+          } else {
+            setStatusMessage(gt`Export cancelled.`);
+          }
+        }
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not export archive.`);
-    } finally {
-      setSubmitting(false);
     }
+    setSubmitting(false);
   };
 
   const handleCancel = () => {

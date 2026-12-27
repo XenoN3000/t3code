@@ -1374,7 +1374,7 @@ export function applyPlannedInstanceMutation(
 }
 
 /** Applies a sequence of `PlannedImportAction`s to a `ProviderInstanceConfigMap`. */
-export function applyPlannedInstanceMutations(
+function applyPlannedInstanceMutations(
   currentMap: ProviderInstanceConfigMap,
   actions: ReadonlyArray<PlannedImportAction>,
 ): ProviderInstanceConfigMap {
@@ -1467,29 +1467,29 @@ export function planPortabilityImportBatch(
   };
 }
 
-export const planPortabilityEntryImportEffect = Effect.fn("PortabilityImportPlanner.planEntry")(
-  function* (input: PlanPortabilityEntryImportInput) {
-    return yield* Effect.sync(() => planPortabilityEntryImport(input));
+const planPortabilityEntryImportEffect = Effect.fn("PortabilityImportPlanner.planEntry")(function* (
+  input: PlanPortabilityEntryImportInput,
+) {
+  return yield* Effect.sync(() => planPortabilityEntryImport(input));
+});
+
+const planPortabilityImportBatchEffect = Effect.fn("PortabilityImportPlanner.planBatch")(function* (
+  input: PlanPortabilityImportBatchInput,
+) {
+  return yield* Effect.sync(() => planPortabilityImportBatch(input));
+});
+
+const applyPlannedInstanceMutationEffect = Effect.fn("PortabilityImportPlanner.applyMutation")(
+  function* (currentMap: ProviderInstanceConfigMap, action: PlannedImportAction) {
+    return yield* Effect.sync(() => applyPlannedInstanceMutation(currentMap, action));
   },
 );
 
-export const planPortabilityImportBatchEffect = Effect.fn("PortabilityImportPlanner.planBatch")(
-  function* (input: PlanPortabilityImportBatchInput) {
-    return yield* Effect.sync(() => planPortabilityImportBatch(input));
+const applyPlannedInstanceMutationsEffect = Effect.fn("PortabilityImportPlanner.applyMutations")(
+  function* (currentMap: ProviderInstanceConfigMap, actions: ReadonlyArray<PlannedImportAction>) {
+    return yield* Effect.sync(() => applyPlannedInstanceMutations(currentMap, actions));
   },
 );
-
-export const applyPlannedInstanceMutationEffect = Effect.fn(
-  "PortabilityImportPlanner.applyMutation",
-)(function* (currentMap: ProviderInstanceConfigMap, action: PlannedImportAction) {
-  return yield* Effect.sync(() => applyPlannedInstanceMutation(currentMap, action));
-});
-
-export const applyPlannedInstanceMutationsEffect = Effect.fn(
-  "PortabilityImportPlanner.applyMutations",
-)(function* (currentMap: ProviderInstanceConfigMap, actions: ReadonlyArray<PlannedImportAction>) {
-  return yield* Effect.sync(() => applyPlannedInstanceMutations(currentMap, actions));
-});
 
 export class PortabilityImportPlanner extends Context.Service<
   PortabilityImportPlanner,

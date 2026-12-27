@@ -4374,7 +4374,6 @@
   "4e2c7d3a46bfc1a4": "Nie udało się autoryzować żądania środowiska.",
   "a38602a0ece3f34d": "Środowisko odrzuciło odnowioną autoryzację sesji.",
   "83297c79d5753217": "To środowisko nie jest połączone.",
-  "2261e4b1ad1224ec": "This environment does not support provider account portability.",
   "e97081b544864b59": "Commit",
   "e7b903477a595cf7": "Push",
   "f6a09d428343a9b9": ["Zobacz ", ["shortLabel"]],

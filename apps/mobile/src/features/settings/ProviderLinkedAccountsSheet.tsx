@@ -60,41 +60,40 @@ export function ProviderLinkedAccountsSheet(props: {
   const handleUnlink = async (reference: LinkedProviderAccountReference) => {
     setBusyId(reference.grantId);
     setActionError(null);
-    try {
-      const hostOnline = onlineHostIds.has(reference.hostEnvironmentId);
-      if (!hostOnline) {
-        applyOfflineUnlinkInState(environment.environmentId, reference.grantId);
-        const summary = formatLinkedUnlinkOutcome(
-          {
-            grantId: reference.grantId,
-            unlinked: true,
-            status: "pending_host_revocation",
-          },
-          reference.hostLabel,
-          m,
-        );
-        Dialog.alert(summary.badge, summary.detail);
-        return;
-      }
-      const exit = await runAtomCommand(
-        appAtomRegistry,
-        portabilityCommands.unlinkLinkedAccount,
+    const hostOnline = onlineHostIds.has(reference.hostEnvironmentId);
+    if (!hostOnline) {
+      applyOfflineUnlinkInState(environment.environmentId, reference.grantId);
+      const summary = formatLinkedUnlinkOutcome(
         {
-          environmentId: environment.environmentId,
-          input: { grantId: reference.grantId, offline: false },
+          grantId: reference.grantId,
+          unlinked: true,
+          status: "pending_host_revocation",
         },
-        { reportFailure: false },
+        reference.hostLabel,
+        m,
       );
-      if (exit._tag !== "Success") {
-        setActionError(gt`Could not unlink account.`);
-        return;
-      }
-      const summary = formatLinkedUnlinkOutcome(exit.value, reference.hostLabel, m);
-      Dialog.alert(summary.badge, summary.detail);
-      await refresh();
-    } finally {
       setBusyId(null);
+      Dialog.alert(summary.badge, summary.detail);
+      return;
     }
+    const exit = await runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.unlinkLinkedAccount,
+      {
+        environmentId: environment.environmentId,
+        input: { grantId: reference.grantId, offline: false },
+      },
+      { reportFailure: false },
+    );
+    if (exit._tag !== "Success") {
+      setActionError(gt`Could not unlink account.`);
+      setBusyId(null);
+      return;
+    }
+    const summary = formatLinkedUnlinkOutcome(exit.value, reference.hostLabel, m);
+    Dialog.alert(summary.badge, summary.detail);
+    await refresh();
+    setBusyId(null);
   };
 
   const handleDecideGrant = async (
@@ -104,53 +103,49 @@ export function ProviderLinkedAccountsSheet(props: {
   ) => {
     setBusyId(grant.grantId);
     setActionError(null);
-    try {
-      const modes = allowedExecutionModes ?? grant.allowedExecutionModes;
-      const exit = await runAtomCommand(
-        appAtomRegistry,
-        portabilityCommands.decideLinkedGrant,
-        {
-          environmentId: environment.environmentId,
-          input: {
-            grantId: grant.grantId,
-            approved: decision === "approve",
-            approvedExecutionModes: decision === "approve" ? [...modes] : [],
-            approvedScopes: decision === "approve" ? [...grant.scopes] : [],
-          },
+    const modes = allowedExecutionModes ?? grant.allowedExecutionModes;
+    const exit = await runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.decideLinkedGrant,
+      {
+        environmentId: environment.environmentId,
+        input: {
+          grantId: grant.grantId,
+          approved: decision === "approve",
+          approvedExecutionModes: decision === "approve" ? [...modes] : [],
+          approvedScopes: decision === "approve" ? [...grant.scopes] : [],
         },
-        { reportFailure: false },
-      );
-      if (exit._tag !== "Success") {
-        setActionError(gt`Could not update grant decision.`);
-        return;
-      }
-      await refresh();
-    } finally {
+      },
+      { reportFailure: false },
+    );
+    if (exit._tag !== "Success") {
+      setActionError(gt`Could not update grant decision.`);
       setBusyId(null);
+      return;
     }
+    await refresh();
+    setBusyId(null);
   };
 
   const handleRevokeGrant = async (grant: LinkedProviderAccountGrant) => {
     setBusyId(grant.grantId);
     setActionError(null);
-    try {
-      const exit = await runAtomCommand(
-        appAtomRegistry,
-        portabilityCommands.revokeLinkedGrant,
-        {
-          environmentId: environment.environmentId,
-          input: { grantId: grant.grantId },
-        },
-        { reportFailure: false },
-      );
-      if (exit._tag !== "Success") {
-        setActionError(gt`Could not revoke grant.`);
-        return;
-      }
-      await refresh();
-    } finally {
+    const exit = await runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.revokeLinkedGrant,
+      {
+        environmentId: environment.environmentId,
+        input: { grantId: grant.grantId },
+      },
+      { reportFailure: false },
+    );
+    if (exit._tag !== "Success") {
+      setActionError(gt`Could not revoke grant.`);
       setBusyId(null);
+      return;
     }
+    await refresh();
+    setBusyId(null);
   };
 
   const linkedReferences = snapshot?.linkedReferences ?? [];

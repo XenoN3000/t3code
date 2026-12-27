@@ -30,7 +30,6 @@ import {
 } from "./credentialPortability.ts";
 
 export const CLAUDE_LOCAL_ROUTER_AUTH_METHOD_ID = "apiKey" as const;
-export const CLAUDE_LOCAL_ROUTER_ALLOWED_PATHS = ["/v1/messages"] as const;
 
 const DEFAULT_ANTHROPIC_VERSION = "2023-06-01";
 const MAX_ERROR_BODY_BYTES = 8 * 1024;

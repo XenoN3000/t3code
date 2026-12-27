@@ -39,7 +39,7 @@ import {
 } from "@t3tools/contracts/providerPortability";
 
 export const T3_ACCOUNTS_ARCHIVE_PREAMBLE_BYTES = 18;
-export const T3_ACCOUNTS_ARCHIVE_SALT_BYTES = 32;
+const T3_ACCOUNTS_ARCHIVE_SALT_BYTES = 32;
 
 const MAGIC_BYTES = Buffer.from(T3_ACCOUNTS_MAGIC, "ascii");
 const BASE64_OR_URL_PATTERN = /^[A-Za-z0-9+/_-]+={0,2}$/;

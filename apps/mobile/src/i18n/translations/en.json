@@ -4078,7 +4078,6 @@
   "4e2c7d3a46bfc1a4": "Could not authorize the environment request.",
   "a38602a0ece3f34d": "The environment rejected the renewed session authorization.",
   "83297c79d5753217": "This environment is not connected.",
-  "2261e4b1ad1224ec": "This environment does not support provider account portability.",
   "e97081b544864b59": "Commit",
   "e7b903477a595cf7": "Push",
   "f6a09d428343a9b9": ["View ", ["shortLabel"]],

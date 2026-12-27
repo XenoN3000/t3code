@@ -141,14 +141,11 @@ export function useLinkedAccountsController(
     if (!environmentId || !enabled) return;
     setLoading(true);
     setError(null);
-    try {
-      const result = await refreshAndReconcileLinkedAccounts(environmentId, onlineHostIds);
-      if (!result) {
-        setError(gt`Could not load linked accounts.`);
-      }
-    } finally {
-      setLoading(false);
+    const result = await refreshAndReconcileLinkedAccounts(environmentId, onlineHostIds);
+    if (!result) {
+      setError(gt`Could not load linked accounts.`);
     }
+    setLoading(false);
   }, [enabled, environmentId, gt, onlineHostIds]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles linked accounts with the host when connection generation advances

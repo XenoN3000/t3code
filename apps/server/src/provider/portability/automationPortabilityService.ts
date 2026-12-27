@@ -1301,15 +1301,6 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(AutomationPortabilityService, make);
 
-export const AUTOMATION_PORTABILITY_REQUIRED_SCOPES = {
-  status: [AuthProvidersManageScope],
-  linkedAccounts: [AuthOrchestrationReadScope],
-  requestReview: [AuthProvidersManageScope],
-  prepareHandoff: [AuthProvidersManageScope, AuthAccessWriteScope],
-  discloseExecution: [AuthOrchestrationOperateScope],
-  checkExecution: [AuthOrchestrationOperateScope],
-} as const;
-
 export function scopesForAutomationModes(input: {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;

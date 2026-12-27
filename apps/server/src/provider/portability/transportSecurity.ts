@@ -41,10 +41,10 @@ import {
 import { sanitizePortabilityErrorMessage } from "./credentialPortability.ts";
 
 export const DEFAULT_PASSWORD_SESSION_TTL = Duration.minutes(5);
-export const DEFAULT_ENCRYPTED_TRANSFER_TTL = Duration.minutes(5);
+const DEFAULT_ENCRYPTED_TRANSFER_TTL = Duration.minutes(5);
 export const DEFAULT_MAX_PASSWORD_SESSIONS_PER_CALLER = 4;
-export const DEFAULT_MAX_PASSWORD_SESSIONS_PER_ENVIRONMENT = 16;
-export const DEFAULT_MAX_TOTAL_PASSWORD_SESSIONS = 64;
+const DEFAULT_MAX_PASSWORD_SESSIONS_PER_ENVIRONMENT = 16;
+const DEFAULT_MAX_TOTAL_PASSWORD_SESSIONS = 64;
 
 const MAX_ARCHIVE_BASE64_CHARS = Math.ceil(T3_ACCOUNTS_MAX_ARCHIVE_BYTES / 3) * 4 + 64;
 const MAX_ERROR_MESSAGE_LENGTH = 512;

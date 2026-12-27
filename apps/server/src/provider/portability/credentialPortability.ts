@@ -255,7 +255,7 @@ export class CredentialPortability extends Context.Service<
   }
 >()("t3/provider/portability/credentialPortability") {}
 
-export const makeCredentialPortability = Effect.fn("CredentialPortability.make")(function* () {
+const makeCredentialPortability = Effect.fn("CredentialPortability.make")(function* () {
   const serverSecretStore = yield* ServerSecretStore.ServerSecretStore;
   const digest = yield* Digest.Digest;
 

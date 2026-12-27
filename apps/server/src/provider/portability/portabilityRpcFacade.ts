@@ -120,7 +120,7 @@ import {
 } from "./transportSecurity.ts";
 import { PortabilityWarmUpMapper, type PortabilityWarmUpStore } from "./warmUpMapper.ts";
 
-export const PORTABILITY_PROTOCOL_VERSION = 1 as const;
+const PORTABILITY_PROTOCOL_VERSION = 1 as const;
 
 const PORTABILITY_METHOD_SET = new Set<string>(Object.values(PROVIDER_PORTABILITY_WS_METHODS));
 

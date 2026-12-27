@@ -92,34 +92,31 @@ export function ProviderHandoffSheet(props: {
       environmentId: sourceEnv.environmentId,
       input: prepareInput,
     });
-    try {
-      const exit = await runAtomCommand(
-        appAtomRegistry,
-        portabilityCommands.prepareHandoff,
-        {
-          environmentId: sourceEnv.environmentId,
-          input: prepareInput,
-        },
-        { reportFailure: false },
-      );
-      if (exit._tag !== "Success") {
-        const message = gt`Could not prepare single-owner handoff.`;
-        setError(message);
-        dispatch({
-          type: "fail_handoff",
-          environmentId: sourceEnv.environmentId,
-          error: { code: "prepare_failed", message, retryable: true },
-        });
-        return;
-      }
-      dispatch({
-        type: "hydrate_handoff_review",
+    const exit = await runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.prepareHandoff,
+      {
         environmentId: sourceEnv.environmentId,
-        review: exit.value,
+        input: prepareInput,
+      },
+      { reportFailure: false },
+    );
+    setPreparing(false);
+    if (exit._tag !== "Success") {
+      const message = gt`Could not prepare single-owner handoff.`;
+      setError(message);
+      dispatch({
+        type: "fail_handoff",
+        environmentId: sourceEnv.environmentId,
+        error: { code: "prepare_failed", message, retryable: true },
       });
-    } finally {
-      setPreparing(false);
+      return;
     }
+    dispatch({
+      type: "hydrate_handoff_review",
+      environmentId: sourceEnv.environmentId,
+      review: exit.value,
+    });
   };
 
   const handleDecision = async (decision: "confirm" | "cancel") => {
@@ -135,31 +132,28 @@ export function ProviderHandoffSheet(props: {
       type: "mark_confirming",
       environmentId: sourceEnv.environmentId,
     });
-    try {
-      const exit = await runAtomCommand(
-        appAtomRegistry,
-        portabilityCommands.confirmHandoff,
-        { environmentId: sourceEnv.environmentId, input: built.input },
-        { reportFailure: false },
-      );
-      if (exit._tag !== "Success") {
-        const message = gt`Handoff confirmation failed.`;
-        setError(message);
-        dispatch({
-          type: "fail_handoff",
-          environmentId: sourceEnv.environmentId,
-          error: { code: "confirm_failed", message, retryable: true },
-        });
-        return;
-      }
+    const exit = await runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.confirmHandoff,
+      { environmentId: sourceEnv.environmentId, input: built.input },
+      { reportFailure: false },
+    );
+    setConfirming(false);
+    if (exit._tag !== "Success") {
+      const message = gt`Handoff confirmation failed.`;
+      setError(message);
       dispatch({
-        type: "record_handoff_outcome",
+        type: "fail_handoff",
         environmentId: sourceEnv.environmentId,
-        outcome: exit.value,
+        error: { code: "confirm_failed", message, retryable: true },
       });
-    } finally {
-      setConfirming(false);
+      return;
     }
+    dispatch({
+      type: "record_handoff_outcome",
+      environmentId: sourceEnv.environmentId,
+      outcome: exit.value,
+    });
   };
 
   return (

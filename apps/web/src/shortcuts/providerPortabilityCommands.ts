@@ -24,7 +24,7 @@ import { serverEnvironment } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { isInsideKeybindingCapture, registerCommands } from "./dispatcher";
 
-export const PROVIDER_PORTABILITY_SHORTCUTS: Readonly<
+const PROVIDER_PORTABILITY_SHORTCUTS: Readonly<
   Record<PortabilityDialogIntent, KeybindingShortcut>
 > = {
   export: {
@@ -60,7 +60,7 @@ export function formatPortabilityShortcutLabel(
   return formatShortcutLabel(PROVIDER_PORTABILITY_SHORTCUTS[intent], platform);
 }
 
-export function canRunPortabilityDialogIntent(
+function canRunPortabilityDialogIntent(
   environmentId: EnvironmentId,
   intent: PortabilityDialogIntent,
 ): boolean {

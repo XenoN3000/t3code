@@ -106,7 +106,7 @@ export const CORE_LINKED_ACCOUNT_METHODS = [
   PROVIDER_PORTABILITY_WS_METHODS.discloseExecutionLocation,
 ] as const;
 
-export const LOCAL_HOST_AUTH_METHODS = [
+const LOCAL_HOST_AUTH_METHODS = [
   ...CORE_LINKED_ACCOUNT_METHODS,
   PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun,
 ] as const;
@@ -329,7 +329,7 @@ function summarizeInputForTelemetry(
   return summary;
 }
 
-export function buildPortabilityCommandDescriptor<TMethod extends PortabilityRpcMethod>(
+function buildPortabilityCommandDescriptor<TMethod extends PortabilityRpcMethod>(
   method: TMethod,
   options: {
     readonly label: string;
@@ -1207,7 +1207,7 @@ export function exportSelectionReducer(
   }
 }
 
-export function multiEnvironmentExportReducer(
+function multiEnvironmentExportReducer(
   state: MultiEnvironmentExportState,
   action: ExportSelectionAction,
 ): MultiEnvironmentExportState {
@@ -1757,7 +1757,7 @@ export function importReviewReducer(
   }
 }
 
-export function multiEnvironmentImportReducer(
+function multiEnvironmentImportReducer(
   state: MultiEnvironmentImportState,
   action: ImportReviewAction,
 ): MultiEnvironmentImportState {

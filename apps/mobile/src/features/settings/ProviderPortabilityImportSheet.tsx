@@ -89,32 +89,29 @@ export function ProviderPortabilityImportSheet(props: {
     if (!pickedFile || !password || inspecting) return;
     setInspecting(true);
     setError(null);
-    try {
-      const exit = await runAtomCommand(
-        appAtomRegistry,
-        portabilityCommands.inspectArchive,
-        {
-          environmentId: environment.environmentId,
-          input: {
-            archiveBytesBase64: bytesToBase64(pickedFile.bytes),
-            password: Redacted.make(password),
-          },
-        },
-        { reportFailure: false },
-      );
-      if (exit._tag !== "Success") {
-        setError(gt`Could not decrypt or inspect this .t3accounts archive.`);
-        return;
-      }
-      dispatch({
-        type: "hydrate_review",
+    const exit = await runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.inspectArchive,
+      {
         environmentId: environment.environmentId,
-        review: exit.value,
-      });
-      setPassword("");
-    } finally {
-      setInspecting(false);
+        input: {
+          archiveBytesBase64: bytesToBase64(pickedFile.bytes),
+          password: Redacted.make(password),
+        },
+      },
+      { reportFailure: false },
+    );
+    setInspecting(false);
+    if (exit._tag !== "Success") {
+      setError(gt`Could not decrypt or inspect this .t3accounts archive.`);
+      return;
     }
+    dispatch({
+      type: "hydrate_review",
+      environmentId: environment.environmentId,
+      review: exit.value,
+    });
+    setPassword("");
   };
 
   const handleCommit = async () => {
@@ -139,26 +136,23 @@ export function ProviderPortabilityImportSheet(props: {
     }
     setCommitting(true);
     setError(null);
-    try {
-      const exit = await runAtomCommand(
-        appAtomRegistry,
-        portabilityCommands.commitImport,
-        { environmentId: environment.environmentId, input: built.commitInput },
-        { reportFailure: false },
-      );
-      if (exit._tag !== "Success") {
-        setError(gt`Import commit failed.`);
-        return;
-      }
-      setCommitResult(exit.value);
-      dispatch({
-        type: "record_commit_result",
-        environmentId: environment.environmentId,
-        result: exit.value,
-      });
-    } finally {
-      setCommitting(false);
+    const exit = await runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.commitImport,
+      { environmentId: environment.environmentId, input: built.commitInput },
+      { reportFailure: false },
+    );
+    setCommitting(false);
+    if (exit._tag !== "Success") {
+      setError(gt`Import commit failed.`);
+      return;
     }
+    setCommitResult(exit.value);
+    dispatch({
+      type: "record_commit_result",
+      environmentId: environment.environmentId,
+      result: exit.value,
+    });
   };
 
   const handleRetryUnresolved = async () => {
@@ -178,26 +172,23 @@ export function ProviderPortabilityImportSheet(props: {
     }
     setCommitting(true);
     setError(null);
-    try {
-      const exit = await runAtomCommand(
-        appAtomRegistry,
-        portabilityCommands.commitImport,
-        { environmentId: environment.environmentId, input: built.commitInput },
-        { reportFailure: false },
-      );
-      if (exit._tag !== "Success") {
-        setError(gt`Retry failed.`);
-        return;
-      }
-      setCommitResult(exit.value);
-      dispatch({
-        type: "record_commit_result",
-        environmentId: environment.environmentId,
-        result: exit.value,
-      });
-    } finally {
-      setCommitting(false);
+    const exit = await runAtomCommand(
+      appAtomRegistry,
+      portabilityCommands.commitImport,
+      { environmentId: environment.environmentId, input: built.commitInput },
+      { reportFailure: false },
+    );
+    setCommitting(false);
+    if (exit._tag !== "Success") {
+      setError(gt`Retry failed.`);
+      return;
     }
+    setCommitResult(exit.value);
+    dispatch({
+      type: "record_commit_result",
+      environmentId: environment.environmentId,
+      result: exit.value,
+    });
   };
 
   const handleCancelReview = async () => {

@@ -36,11 +36,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { redactPortabilityError } from "./credentialPortability.ts";
 
-export const DEFAULT_LOCAL_HOST_AUTH_RUN_TTL = Duration.minutes(15);
-export const MAX_LOCAL_HOST_AUTH_RUN_TTL = Duration.hours(1);
-export const DEFAULT_MAX_CONCURRENT_RUNS_PER_ACCOUNT = 2;
-export const DEFAULT_MAX_STREAMING_BYTES = 1024 * 1024;
-export const MAX_ALLOWED_STREAMING_BYTES = 16 * 1024 * 1024;
+const DEFAULT_LOCAL_HOST_AUTH_RUN_TTL = Duration.minutes(15);
+const MAX_LOCAL_HOST_AUTH_RUN_TTL = Duration.hours(1);
+const DEFAULT_MAX_CONCURRENT_RUNS_PER_ACCOUNT = 2;
+const DEFAULT_MAX_STREAMING_BYTES = 1024 * 1024;
+const MAX_ALLOWED_STREAMING_BYTES = 16 * 1024 * 1024;
 
 const MAX_ERROR_MESSAGE_LENGTH = 512;
 const MAX_UNKNOWN_CHUNK_BYTES = 64 * 1024;
