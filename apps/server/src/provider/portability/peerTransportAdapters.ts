@@ -46,7 +46,7 @@ import type {
 } from "./singleOwnerTransfer.ts";
 import type { ConfidentialRouteTransport } from "./transportSecurity.ts";
 
-export const PORTABILITY_PEER_PROTOCOL_VERSION = 1 as const;
+const PORTABILITY_PEER_PROTOCOL_VERSION = 1 as const;
 const PORTABILITY_PROTOCOL_HEADER = "x-t3-portability-protocol";
 const DEFAULT_REQUEST_TIMEOUT = Duration.seconds(10);
 const MAX_ERROR_MESSAGE_LENGTH = 512;

@@ -1138,12 +1138,15 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(PreviewBrowser.layer),
   // Portability services share PeerLinks and runtime services across WS, HTTP, and MCP.
-  Layer.provide(PortabilityServerPorts.layer),
-  // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
+  // Grouped with PeerLinks so `.pipe` stays within TypeScript's typed 20-step limit.
   Layer.provide(
-    Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
-      Layer.provideMerge(PeerMcpClient.layer),
-      Layer.provideMerge(PeerLinks.layer),
+    PortabilityServerPorts.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
+          Layer.provideMerge(PeerMcpClient.layer),
+          Layer.provideMerge(PeerLinks.layer),
+        ),
+      ),
     ),
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.

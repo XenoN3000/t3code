@@ -822,115 +822,119 @@ const portabilityErrorResponse = (error: PortabilityError) =>
 
 const decodePortabilityOperationId = Schema.decodeEffect(PortabilityOperationId);
 
-export const layerProviderPortabilityExportRoute = HttpRouter.add(
-  "GET",
-  `${PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/:operationId`,
+export const layerProviderPortabilityExportRoute = Layer.unwrap(
   Effect.gen(function* () {
-    const session = yield* authenticateRawRouteWithScope(AuthProvidersManageScope);
-    const featureFlagsOption = yield* Effect.serviceOption(FeatureFlags.FeatureFlags);
-    if (!Option.exists(featureFlagsOption, (flags) => flags.providerPortability)) {
-      return portabilityErrorResponse(
-        new PortabilityError({
-          reason: "unsupported_mode",
-          message: "Provider account portability is disabled.",
-          retryable: false,
-        }),
-      );
-    }
-
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const url = requestUrl(request);
-    if (Option.isNone(url)) {
-      return portabilityErrorResponse(
-        new PortabilityError({
-          reason: "invalid_archive",
-          message: "Invalid export download request URL.",
-          retryable: false,
-        }),
-      );
-    }
-
-    const prefixWithSlash = `${PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/`;
-    const rawSegment = url.value.pathname.startsWith(prefixWithSlash)
-      ? url.value.pathname.slice(prefixWithSlash.length)
-      : "";
-    const decodedSegment = yield* Effect.try({
-      try: () => decodeURIComponent(rawSegment),
-      catch: (cause) =>
-        new PortabilityError({
-          reason: "invalid_archive",
-          message: "Malformed export operation identifier.",
-          retryable: false,
-          cause,
-        }),
-    });
-    if (
-      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(decodedSegment) ||
-      decodedSegment.includes("..")
-    ) {
-      return portabilityErrorResponse(
-        new PortabilityError({
-          reason: "invalid_archive",
-          message: "Invalid export operation identifier.",
-          retryable: false,
-        }),
-      );
-    }
-    const operationId = yield* decodePortabilityOperationId(decodedSegment).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PortabilityError({
-            reason: "invalid_archive",
-            message: "Invalid export operation identifier.",
-            retryable: false,
-            cause,
-          }),
-      ),
-    );
-
     const facade = yield* PortabilityRpcFacade.PortabilityRpcFacade;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-    const environmentId = yield* serverEnvironment.getEnvironmentId;
-    const downloaded = yield* facade.consumeExportDownload({
-      operationId,
-      sessionId: session.sessionId,
-      environmentId,
-      transport: derivePortabilityTransportContext(request),
-    });
+    return HttpRouter.add(
+      "GET",
+      `${PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/:operationId`,
+      Effect.gen(function* () {
+        const session = yield* authenticateRawRouteWithScope(AuthProvidersManageScope);
+        const featureFlagsOption = yield* Effect.serviceOption(FeatureFlags.FeatureFlags);
+        if (!Option.exists(featureFlagsOption, (flags) => flags.providerPortability)) {
+          return portabilityErrorResponse(
+            new PortabilityError({
+              reason: "unsupported_mode",
+              message: "Provider account portability is disabled.",
+              retryable: false,
+            }),
+          );
+        }
 
-    if (
-      downloaded.archiveBytes.byteLength === 0 ||
-      downloaded.archiveBytes.byteLength > T3_ACCOUNTS_MAX_ARCHIVE_BYTES ||
-      downloaded.handle.byteLength !== downloaded.archiveBytes.byteLength
-    ) {
-      return portabilityErrorResponse(
-        new PortabilityError({
-          reason: "limit_exceeded",
-          message: "Exported archive exceeds allowed download bounds.",
-          retryable: false,
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const url = requestUrl(request);
+        if (Option.isNone(url)) {
+          return portabilityErrorResponse(
+            new PortabilityError({
+              reason: "invalid_archive",
+              message: "Invalid export download request URL.",
+              retryable: false,
+            }),
+          );
+        }
+
+        const prefixWithSlash = `${PROVIDER_PORTABILITY_EXPORT_DOWNLOAD_PREFIX}/`;
+        const rawSegment = url.value.pathname.startsWith(prefixWithSlash)
+          ? url.value.pathname.slice(prefixWithSlash.length)
+          : "";
+        const decodedSegment = yield* Effect.try({
+          try: () => decodeURIComponent(rawSegment),
+          catch: (cause) =>
+            new PortabilityError({
+              reason: "invalid_archive",
+              message: "Malformed export operation identifier.",
+              retryable: false,
+              cause,
+            }),
+        });
+        if (
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(decodedSegment) ||
+          decodedSegment.includes("..")
+        ) {
+          return portabilityErrorResponse(
+            new PortabilityError({
+              reason: "invalid_archive",
+              message: "Invalid export operation identifier.",
+              retryable: false,
+            }),
+          );
+        }
+        const operationId = yield* decodePortabilityOperationId(decodedSegment).pipe(
+          Effect.mapError(
+            (cause) =>
+              new PortabilityError({
+                reason: "invalid_archive",
+                message: "Invalid export operation identifier.",
+                retryable: false,
+                cause,
+              }),
+          ),
+        );
+
+        const environmentId = yield* serverEnvironment.getEnvironmentId;
+        const downloaded = yield* facade.consumeExportDownload({
+          operationId,
+          sessionId: session.sessionId,
+          environmentId,
+          transport: derivePortabilityTransportContext(request),
+        });
+
+        if (
+          downloaded.archiveBytes.byteLength === 0 ||
+          downloaded.archiveBytes.byteLength > T3_ACCOUNTS_MAX_ARCHIVE_BYTES ||
+          downloaded.handle.byteLength !== downloaded.archiveBytes.byteLength
+        ) {
+          return portabilityErrorResponse(
+            new PortabilityError({
+              reason: "limit_exceeded",
+              message: "Exported archive exceeds allowed download bounds.",
+              retryable: false,
+            }),
+          );
+        }
+
+        const safeFileSegment = operationId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64);
+        const fileName = `provider-accounts-${safeFileSegment || "export"}${T3_ACCOUNTS_FILE_EXTENSION}`;
+        return HttpServerResponse.uint8Array(downloaded.archiveBytes, {
+          status: 200,
+          contentType: "application/octet-stream",
+          headers: {
+            ...PORTABILITY_DOWNLOAD_SECURITY_HEADERS,
+            "Content-Disposition": downloadContentDisposition(fileName),
+            "Content-Length": String(downloaded.archiveBytes.byteLength),
+          },
+        });
+      }).pipe(
+        Effect.catchTags({
+          EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+          EnvironmentInternalError: HttpServerRespondable.toResponse,
+          EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+          PortabilityError: (error) => Effect.succeed(portabilityErrorResponse(error)),
         }),
-      );
-    }
-
-    const safeFileSegment = operationId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64);
-    const fileName = `provider-accounts-${safeFileSegment || "export"}${T3_ACCOUNTS_FILE_EXTENSION}`;
-    return HttpServerResponse.uint8Array(downloaded.archiveBytes, {
-      status: 200,
-      contentType: "application/octet-stream",
-      headers: {
-        ...PORTABILITY_DOWNLOAD_SECURITY_HEADERS,
-        "Content-Disposition": downloadContentDisposition(fileName),
-        "Content-Length": String(downloaded.archiveBytes.byteLength),
-      },
-    });
-  }).pipe(
-    Effect.catchTags({
-      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
-      EnvironmentInternalError: HttpServerRespondable.toResponse,
-      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
-      PortabilityError: (error) => Effect.succeed(portabilityErrorResponse(error)),
-    }),
-  ),
+      ),
+    );
+  }),
 );
 
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(

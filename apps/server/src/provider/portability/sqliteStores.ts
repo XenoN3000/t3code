@@ -312,7 +312,7 @@ export const sqliteImportJournalLayer = Layer.effect(
   makeSqlitePortabilityImportJournal(),
 );
 
-export const makeSqliteLinkedAccountGrantStore = Effect.fn("SqliteLinkedAccountGrantStore.make")(
+const makeSqliteLinkedAccountGrantStore = Effect.fn("SqliteLinkedAccountGrantStore.make")(
   function* () {
     const sql = yield* SqlClient.SqlClient;
 

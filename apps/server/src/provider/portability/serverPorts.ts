@@ -38,15 +38,19 @@ import {
 } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeNet from "node:net";
 
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { isTailscalePeerRequest } from "../../auth/utils.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
@@ -68,11 +72,21 @@ import * as LinkedAccountGrantService from "./linkedAccountGrantService.ts";
 import * as LinkedHostExecutionRouter from "./linkedHostExecutionRouter.ts";
 import * as LocalHostAuthService from "./localHostAuthService.ts";
 import * as PassiveVerifier from "./passiveVerifier.ts";
+import * as PeerTransportAdapters from "./peerTransportAdapters.ts";
 import * as PortabilityRpcFacade from "./portabilityRpcFacade.ts";
 import * as ReviewService from "./reviewService.ts";
 import * as SingleOwnerTransfer from "./singleOwnerTransfer.ts";
+import * as SqliteStores from "./sqliteStores.ts";
 import * as TransportSecurity from "./transportSecurity.ts";
 import * as WarmUpMapper from "./warmUpMapper.ts";
+
+const hasSqliteTable = (sql: SqlClient.SqlClient, tableName: string) =>
+  sql<{ readonly ok: number }>`
+    SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ${tableName} LIMIT 1
+  `.pipe(
+    Effect.map((rows) => rows.length > 0),
+    Effect.orElseSucceed(() => false),
+  );
 
 const MAX_REVIEW_INTENTS = 64;
 const FORWARDING_HEADER_NAMES = [
@@ -418,8 +432,25 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
   Effect.gen(function* () {
     const credentialPortability = yield* CredentialPortability.CredentialPortability;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+    const secretStoreOpt = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+    const digestOpt = yield* Effect.serviceOption(Digest.Digest);
 
-    // In-memory commit journal until a dedicated SQLite portability migration is added.
+    const sqliteJournal =
+      Option.isSome(sqlOpt) &&
+      (yield* hasSqliteTable(sqlOpt.value, "portability_commit_operations"))
+        ? yield* SqliteStores.makeSqlitePortabilityImportJournal().pipe(
+            Effect.provideService(SqlClient.SqlClient, sqlOpt.value),
+          )
+        : undefined;
+    const secretStoreBackups =
+      Option.isSome(secretStoreOpt) && Option.isSome(digestOpt)
+        ? yield* SqliteStores.makeSecretStoreBindingBackupHelper().pipe(
+            Effect.provideService(ServerSecretStore.ServerSecretStore, secretStoreOpt.value),
+            Effect.provideService(Digest.Digest, digestOpt.value),
+          )
+        : undefined;
+
     const operationsRef = yield* Ref.make(
       new Map<string, ImportCommitService.PortabilityCommitOperationRecord>(),
     );
@@ -442,7 +473,7 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
     ) => `${driver}:${instanceId}:${stagingId}`;
 
     const commitPorts = ImportCommitService.PortabilityImportCommitPorts.of({
-      journal: {
+      journal: sqliteJournal ?? {
         loadOperation: (operationId) =>
           Ref.get(operationsRef).pipe(
             Effect.map((map) => Option.fromUndefinedOr(map.get(operationId))),
@@ -512,11 +543,20 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
             );
             const previousActive = yield* activeBinding.get;
             if (Option.isSome(previousActive)) {
-              yield* Ref.update(backupsRef, (current) => {
-                const next = new Map(current);
-                next.set(input.backupId, previousActive.value);
-                return next;
-              });
+              if (secretStoreBackups !== undefined) {
+                yield* secretStoreBackups.saveBackup({
+                  driver: input.driver,
+                  targetInstanceId: input.targetInstanceId,
+                  backupId: input.backupId,
+                  credentials: previousActive.value,
+                });
+              } else {
+                yield* Ref.update(backupsRef, (current) => {
+                  const next = new Map(current);
+                  next.set(input.backupId, previousActive.value);
+                  return next;
+                });
+              }
             }
 
             const stagedBytes = yield* stagedBinding.get;
@@ -607,9 +647,20 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
             input.targetInstanceId,
           );
           if (input.backupId !== undefined && input.hadPreviousBinding) {
-            const previous = (yield* Ref.get(backupsRef)).get(input.backupId);
-            if (previous !== undefined) {
-              yield* activeBinding.set(previous);
+            if (secretStoreBackups !== undefined) {
+              const previous = yield* secretStoreBackups.loadBackup({
+                driver: input.driver,
+                targetInstanceId: input.targetInstanceId,
+                backupId: input.backupId,
+              });
+              if (Option.isSome(previous)) {
+                yield* activeBinding.set(previous.value);
+              }
+            } else {
+              const previous = (yield* Ref.get(backupsRef)).get(input.backupId);
+              if (previous !== undefined) {
+                yield* activeBinding.set(previous);
+              }
             }
           } else if (input.hadPreviousBinding === false) {
             yield* activeBinding.remove;
@@ -646,11 +697,17 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
           },
         ),
         discardBackup: (input) =>
-          Ref.update(backupsRef, (current) => {
-            const next = new Map(current);
-            next.delete(input.backupId);
-            return next;
-          }),
+          secretStoreBackups !== undefined
+            ? secretStoreBackups.discardBackup({
+                driver: input.driver,
+                targetInstanceId: input.targetInstanceId,
+                backupId: input.backupId,
+              })
+            : Ref.update(backupsRef, (current) => {
+                const next = new Map(current);
+                next.delete(input.backupId);
+                return next;
+              }),
       },
       settings: {
         publishEntry: (input) =>
@@ -715,6 +772,7 @@ const layerLinkedHostExecutionPorts = Layer.effect(
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
     const localEnvironmentId = yield* serverEnvironment.getEnvironmentId;
     const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+    const httpClientOpt = yield* Effect.serviceOption(HttpClient.HttpClient);
     const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
     const fileSystem = yield* FileSystem.FileSystem;
 
@@ -791,16 +849,20 @@ const layerLinkedHostExecutionPorts = Layer.effect(
                 Effect.orElseSucceed(() => []),
               ),
       },
-      // Cross-host linked thread launch over peer-link transport is not yet wired.
-      remoteLaunch: {
-        launchHostThread: () =>
-          Effect.fail(
-            makePortabilityError(
-              "handoff_unavailable",
-              "Remote linked-host thread execution transport is not yet available on this environment.",
-            ),
-          ),
-      },
+      remoteLaunch: Option.isSome(peerLinks)
+        ? PeerTransportAdapters.makePeerRemoteLaunchPort({
+            resolver: peerLinks.value,
+            ...(Option.isSome(httpClientOpt) ? { httpClient: httpClientOpt.value } : {}),
+          })
+        : {
+            launchHostThread: () =>
+              Effect.fail(
+                makePortabilityError(
+                  "handoff_unavailable",
+                  "Remote linked-host thread execution transport is not yet available on this environment.",
+                ),
+              ),
+          },
     });
   }),
 );
@@ -895,6 +957,7 @@ const layerPortabilityRpcFacadePorts = Layer.effect(
     const featureFlags = yield* Effect.serviceOption(FeatureFlags.FeatureFlags);
     const warmUpService = yield* Effect.serviceOption(WarmUpService.WarmUpService);
     const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+    const httpClientOpt = yield* Effect.serviceOption(HttpClient.HttpClient);
 
     const localEnvironmentId = yield* serverEnvironment.getEnvironmentId;
     const settingsRevisionRef = yield* Ref.make(1);
@@ -1213,15 +1276,17 @@ const layerPortabilityRpcFacadePorts = Layer.effect(
           };
         },
       ),
-      // Cross-environment single-owner transfer transport is not yet wired over peer links.
-      executeSingleOwnerTransfer: Effect.fn("PortabilityServerPorts.executeSingleOwnerTransfer")(
-        function* () {
-          return yield* makePortabilityError(
-            "handoff_unavailable",
-            "Single-owner transfer transport is not yet available on this environment.",
-          );
-        },
-      ),
+      executeSingleOwnerTransfer: Option.isSome(peerLinks)
+        ? PeerTransportAdapters.makePeerSingleOwnerTransferPort({
+            resolver: peerLinks.value,
+            ...(Option.isSome(httpClientOpt) ? { httpClient: httpClientOpt.value } : {}),
+          })
+        : Effect.fn("PortabilityServerPorts.executeSingleOwnerTransfer")(function* () {
+            return yield* makePortabilityError(
+              "handoff_unavailable",
+              "Single-owner transfer transport is not yet available on this environment.",
+            );
+          }),
       getRequestGrantOptions: Effect.fn("PortabilityServerPorts.getRequestGrantOptions")(
         function* (input) {
           if (input.hostEnvironmentId === localEnvironmentId) {
@@ -1317,7 +1382,24 @@ const layerPortabilityRpcFacadePorts = Layer.effect(
         ) {
           return { hostReachable: true };
         }
-        // Remote host revocation endpoint over peer links is not yet wired; fail safe to pending.
+        if (Option.isSome(maybeRef) && Option.isSome(peerLinks)) {
+          const revoker = PeerTransportAdapters.makePeerRevocationPort({
+            resolver: peerLinks.value,
+            ...(Option.isSome(httpClientOpt) ? { httpClient: httpClientOpt.value } : {}),
+          });
+          const result = yield* revoker
+            .revokeGrant({
+              grantId: input.grantId,
+              hostEnvironmentId: maybeRef.value.reference.hostEnvironmentId,
+            })
+            .pipe(
+              Effect.orElseSucceed(() => ({
+                hostReachable: false,
+                confirmed: false,
+              })),
+            );
+          return { hostReachable: result.hostReachable && result.confirmed };
+        }
         return { hostReachable: false };
       }),
     });
@@ -1444,6 +1526,21 @@ const layerAutomationPortabilityPorts = Layer.effect(
  * Full production portability composition layer providing `PortabilityRpcFacade`,
  * `AutomationPortabilityPorts`, and all underlying portability domain services.
  */
+const layerLinkedAccountGrantStore = Layer.unwrap(
+  Effect.gen(function* () {
+    const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+    if (
+      Option.isSome(sqlOpt) &&
+      (yield* hasSqliteTable(sqlOpt.value, "linked_account_hosted_grants"))
+    ) {
+      return SqliteStores.sqliteLinkedAccountGrantStoreLayer.pipe(
+        Layer.provide(Layer.succeed(SqlClient.SqlClient, sqlOpt.value)),
+      );
+    }
+    return LinkedAccountGrantService.inMemoryStoreLayer;
+  }),
+);
+
 const layerCoreSupport = Layer.mergeAll(
   ArchiveCodec.layer,
   CredentialPortability.layer,
@@ -1452,7 +1549,7 @@ const layerCoreSupport = Layer.mergeAll(
   PassiveVerifier.layer,
   WarmUpMapper.layer,
   SingleOwnerTransfer.layer,
-  LinkedAccountGrantService.inMemoryStoreLayer,
+  layerLinkedAccountGrantStore,
 );
 
 const layerDomainServices = Layer.mergeAll(
