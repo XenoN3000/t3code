@@ -53,6 +53,7 @@ import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { SECRET_REDACTED } from "../../settingsSecrets.ts";
 import * as WarmUpService from "../../warmUp/WarmUpService.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "../builtInDrivers.ts";
 import { deriveProviderInstanceConfigMap } from "../ProviderInstanceRegistryHydration.ts";
@@ -249,6 +250,25 @@ function platformToEnvironmentOs(
   }
 }
 
+function normalizeMaterializedEnvironment(
+  environment: ProviderInstanceEnvironment | undefined,
+): ProviderInstanceEnvironment | undefined {
+  if (environment === undefined) return undefined;
+  return environment.map((variable) => {
+    if (
+      variable.valueRedacted === true &&
+      typeof variable.value === "string" &&
+      variable.value.trim().length > 0 &&
+      variable.value !== SECRET_REDACTED &&
+      !variable.value.includes(SECRET_REDACTED)
+    ) {
+      const { valueRedacted: _omit, ...rest } = variable;
+      return rest;
+    }
+    return variable;
+  });
+}
+
 function mergeRestoredEnvironment(
   base: ProviderInstanceEnvironment | undefined,
   extra: ProviderInstanceEnvironment | undefined,
@@ -360,6 +380,37 @@ class PendingPortabilityCredentialPatches extends Context.Service<
   PendingCredentialPatches
 >()("t3/provider/portability/serverPorts/PendingPortabilityCredentialPatches") {}
 
+function resolveApplyCredentialMethodId(
+  driver: PortabilityDriverDescriptor<unknown, never>,
+  normalizedConfig: unknown,
+  credential: PortabilityExportedCredential,
+  stagedMethodId: string | undefined,
+): string {
+  if (stagedMethodId !== undefined && stagedMethodId.trim().length > 0) {
+    return stagedMethodId.trim();
+  }
+  if (isRecord(normalizedConfig) && typeof normalizedConfig.authMethod === "string") {
+    const trimmed = normalizedConfig.authMethod.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  const exportableMethods = (driver.portability?.methods ?? []).filter(
+    (method) => method.credentialExportable === true,
+  );
+  if (credential.kind === "reusable_secret" && exportableMethods.length > 1) {
+    const fieldKeys = new Set(Object.keys(credential.fields));
+    const matching = exportableMethods.filter((method) =>
+      (method.allowedExportEnvVarNames ?? []).some((envName) => fieldKeys.has(envName)),
+    );
+    if (matching.length === 1 && matching[0] !== undefined) {
+      return matching[0].methodId;
+    }
+  }
+  if (exportableMethods.length === 1 && exportableMethods[0] !== undefined) {
+    return exportableMethods[0].methodId;
+  }
+  return driver.driverKind;
+}
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -376,6 +427,7 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
       new Map<string, ImportCommitService.PortabilityCommitEntryJournalRecord>(),
     );
     const backupsRef = yield* Ref.make(new Map<string, Uint8Array>());
+    const stagedMethodIdsRef = yield* Ref.make(new Map<string, string>());
     const patchesRef = yield* Ref.make(
       new Map<string, ProviderPortabilityApplyCredentialResult<unknown>>(),
     );
@@ -383,6 +435,11 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
 
     const keyFor = (driver: ProviderDriverKind, instanceId: ProviderInstanceId) =>
       `${driver}:${instanceId}`;
+    const stagingKeyFor = (
+      driver: ProviderDriverKind,
+      instanceId: ProviderInstanceId,
+      stagingId: string,
+    ) => `${driver}:${instanceId}:${stagingId}`;
 
     const commitPorts = ImportCommitService.PortabilityImportCommitPorts.of({
       journal: {
@@ -430,6 +487,17 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
             ),
           );
           yield* binding.set(textEncoder.encode(encodedJson));
+          const methodId = input.authMethodId?.trim();
+          if (methodId !== undefined && methodId.length > 0) {
+            yield* Ref.update(stagedMethodIdsRef, (current) => {
+              const next = new Map(current);
+              next.set(
+                stagingKeyFor(input.driver, input.targetInstanceId, input.stagingId),
+                methodId,
+              );
+              return next;
+            });
+          }
         }),
         promoteStagedBinding: Effect.fn("PortabilityServerPorts.promoteStagedBinding")(
           function* (input) {
@@ -489,6 +557,16 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
               );
               const existingConfig =
                 deriveProviderInstanceConfigMap(settings)[input.targetInstanceId];
+              const normalizedConfig = normalizeDriverConfig(input.driver, existingConfig?.config);
+              const stagedMethodId = (yield* Ref.get(stagedMethodIdsRef)).get(
+                stagingKeyFor(input.driver, input.targetInstanceId, input.stagingId),
+              );
+              const methodId = resolveApplyCredentialMethodId(
+                driver,
+                normalizedConfig,
+                credential,
+                stagedMethodId,
+              );
               const result = yield* credentialPortability.applyRestoredCredential({
                 driver,
                 instanceId: input.targetInstanceId,
@@ -498,9 +576,9 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
                   environment: existingConfig?.environment,
                   enabled: existingConfig?.enabled,
                   usageAccess: existingConfig?.usageAccess,
-                  config: existingConfig?.config,
+                  config: normalizedConfig,
                 },
-                methodId: input.driver,
+                methodId,
                 credential,
               });
               if (result.config !== undefined || result.environment !== undefined) {
@@ -537,6 +615,12 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
             yield* activeBinding.remove;
           }
           if (input.stagingId !== undefined) {
+            const stagingKey = stagingKeyFor(input.driver, input.targetInstanceId, input.stagingId);
+            yield* Ref.update(stagedMethodIdsRef, (current) => {
+              const next = new Map(current);
+              next.delete(stagingKey);
+              return next;
+            });
             const staged = yield* credentialPortability.openStagedBinding(
               input.driver,
               input.targetInstanceId,
@@ -547,6 +631,12 @@ const layerPortabilityImportCommitPorts = Layer.effectContext(
         }),
         cleanupStagedBinding: Effect.fn("PortabilityServerPorts.cleanupStagedBinding")(
           function* (input) {
+            const stagingKey = stagingKeyFor(input.driver, input.targetInstanceId, input.stagingId);
+            yield* Ref.update(stagedMethodIdsRef, (current) => {
+              const next = new Map(current);
+              next.delete(stagingKey);
+              return next;
+            });
             const staged = yield* credentialPortability.openStagedBinding(
               input.driver,
               input.targetInstanceId,
@@ -887,7 +977,9 @@ const layerPortabilityRpcFacadePorts = Layer.effect(
               ...(cfg.accentColor !== undefined ? { accentColor: cfg.accentColor } : {}),
               ...(cfg.enabled !== undefined ? { enabled: cfg.enabled } : {}),
               ...(cfg.usageAccess !== undefined ? { usageAccess: cfg.usageAccess } : {}),
-              ...(cfg.environment !== undefined ? { environment: cfg.environment } : {}),
+              ...(cfg.environment !== undefined
+                ? { environment: normalizeMaterializedEnvironment(cfg.environment) }
+                : {}),
               config: normalizeDriverConfig(cfg.driver, cfg.config),
               ...(snapshot?.auth.type !== undefined ? { authMethodId: snapshot.auth.type } : {}),
               ...(snapshot !== undefined ? { installed: snapshot.installed } : {}),
