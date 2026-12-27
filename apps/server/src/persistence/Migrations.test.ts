@@ -327,6 +327,7 @@ describe("runMigrations", () => {
         [183, "DeletedThreadCleanupClaims"],
         [184, "LatestAuthoredMessageIndex"],
         [185, "FewerEventIndexWrites"],
+        [187, "ProviderPortability"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* history, migrationManifest);
@@ -376,6 +377,7 @@ describe("runMigrations", () => {
         [183, "DeletedThreadCleanupClaims"],
         [184, "LatestAuthoredMessageIndex"],
         [185, "FewerEventIndexWrites"],
+        [187, "ProviderPortability"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* history, migrationManifest);
