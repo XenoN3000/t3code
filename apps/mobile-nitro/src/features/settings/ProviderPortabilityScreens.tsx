@@ -649,10 +649,21 @@ export function ProviderPortabilityExportScreen() {
                     onChange={(value) => setAccountOption(instanceId, "includeSettings", value)}
                   />
                   <ToggleRow
-                    title={m(msg("Reusable credentials"))}
-                    value={draft.includeCredential}
-                    disabled={!eligibility.canExportCredential}
-                    onChange={(value) => setAccountOption(instanceId, "includeCredential", value)}
+                    title={m(msg("Credentials"))}
+                    value={draft.includeCredential || draft.includeFullSession}
+                    disabled={!eligibility.canExportCredential && !eligibility.canExportFullSession}
+                    onChange={(value) => {
+                      setAccountOption(instanceId, "includeCredential", value);
+                      if (!eligibility.canExportCredential && eligibility.canExportFullSession) {
+                        setAccountOption(instanceId, "includeFullSession", value);
+                      }
+                    }}
+                  />
+                  <ToggleRow
+                    title={m(msg("Local login files & env keys"))}
+                    value={draft.includeFullSession}
+                    disabled={!eligibility.canExportFullSession}
+                    onChange={(value) => setAccountOption(instanceId, "includeFullSession", value)}
                   />
                   <ToggleRow
                     title={m(msg("Vault secret references"))}
@@ -660,6 +671,14 @@ export function ProviderPortabilityExportScreen() {
                     disabled={!eligibility.canExportSecretReference}
                     onChange={(value) =>
                       setAccountOption(instanceId, "includeSecretReferences", value)
+                    }
+                  />
+                  <ToggleRow
+                    title={m(msg("Snapshot vault secret values"))}
+                    value={draft.includeResolvedVaultSecrets}
+                    disabled={!eligibility.canResolveVaultSecrets}
+                    onChange={(value) =>
+                      setAccountOption(instanceId, "includeResolvedVaultSecrets", value)
                     }
                   />
                   <ToggleRow
@@ -736,6 +755,22 @@ export function ProviderPortabilityExportScreen() {
                 dispatchPortabilityWorkflow({
                   scope: "export",
                   action: { type: "set_password_loss_acknowledged", environmentId, acknowledged },
+                })
+              }
+            />
+          ) : null}
+          {summary.requiresRotatingSessionAcknowledgement ? (
+            <ToggleRow
+              title={m(msg("I understand live logins may sign out another online device"))}
+              value={exportState.acknowledgeRotatingSessionWarning}
+              onChange={(acknowledged) =>
+                dispatchPortabilityWorkflow({
+                  scope: "export",
+                  action: {
+                    type: "set_rotating_session_acknowledged",
+                    environmentId,
+                    acknowledged,
+                  },
                 })
               }
             />

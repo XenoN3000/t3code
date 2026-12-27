@@ -25,7 +25,7 @@ Exporting an account creates a password-encrypted `.t3accounts` archive.
 - **Resolved vault secret values**: Secret values from 1Password or other secret managers are never resolved into the archive.
 - **Permissions and history**: Approval rules, permission grants, and thread histories.
 - **Warm-up runtime state**: Warm-up run history, past errors, and active timers.
-- **Exclusive rotating OAuth sessions**: Provider sessions that require a single owner for token renewal (such as T3-managed Codex ChatGPT profiles) are never written into a reusable `.t3accounts` file.
+- **Exclusive rotating OAuth sessions**: Excluded from default reusable exports. When you explicitly enable **Local login files & env keys** (or **Snapshot vault secret values**) and acknowledge the live-login warning, T3 Code includes allowlisted local auth files, ambient API keys, and resolved vault values inside the encrypted `.t3accounts` archive and restores auth files into an isolated per-instance folder on the destination (`portability-homes/<driver>/<instanceId>/`). Rotating OAuth sessions may sign out the other device if both stay online and refresh at once, and logins kept only in an OS keychain cannot be copied as plain files.
 
 ### Archive encryption
 

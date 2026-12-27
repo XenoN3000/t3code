@@ -34,7 +34,9 @@ export const T3_ACCOUNTS_MAGIC = "T3ACCOUNTS" as const;
 export const T3_ACCOUNTS_MAX_ARCHIVE_BYTES = 8 * 1024 * 1024;
 export const T3_ACCOUNTS_MAX_HEADER_BYTES = 16 * 1024;
 export const T3_ACCOUNTS_MAX_ENTRIES = 128;
-export const T3_ACCOUNTS_MAX_ENTRY_BYTES = 256 * 1024;
+export const T3_ACCOUNTS_MAX_ENTRY_BYTES = 512 * 1024;
+export const T3_ACCOUNTS_MAX_AUTH_FILE_BYTES = 128 * 1024;
+export const T3_ACCOUNTS_MAX_AUTH_FILES_PER_ENTRY = 8;
 export const T3_ACCOUNTS_MAX_CONCURRENT_OPERATIONS = 2;
 export const T3_ACCOUNTS_MIN_PASSWORD_LENGTH = 8;
 export const T3_ACCOUNTS_MAX_PASSWORD_LENGTH = 1024;
@@ -188,6 +190,10 @@ export const PortabilityReasonCode = Schema.Literals([
   "local_execution_supported",
   "endpoint_review_required",
   "ambient_credential_excluded",
+  "full_session_rotating_warning",
+  "full_session_files_included",
+  "resolved_vault_secret_included",
+  "os_keychain_not_portable",
   "missing_runtime",
   "policy_restricted",
 ]);
@@ -268,6 +274,12 @@ export const PortabilityAccountEligibility = Schema.Struct({
   canExportConfig: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   canExportCredential: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   canExportSecretReference: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  canExportFullSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  canResolveVaultSecrets: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  fullSessionRequiresRotatingWarning: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  fullSessionNote: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   canIncludeWarmUp: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   supportedExecutionModes: Schema.Array(LinkedExecutionMode).pipe(
     Schema.withDecodingDefault(Effect.sync(() => [])),
@@ -340,6 +352,83 @@ export const PortabilityExportedSecretReference = Schema.Struct({
 });
 export type PortabilityExportedSecretReference = typeof PortabilityExportedSecretReference.Type;
 
+export const PortabilityAuthFileTargetRoot = Schema.Literals([
+  "provider_home",
+  "xdg_data",
+  "xdg_config",
+  "user_home",
+]);
+export type PortabilityAuthFileTargetRoot = typeof PortabilityAuthFileTargetRoot.Type;
+
+const MAX_AUTH_FILE_BASE64_CHARS = Math.ceil(T3_ACCOUNTS_MAX_AUTH_FILE_BYTES / 3) * 4 + 16;
+
+export function isSafeRelativeAuthPath(value: string): boolean {
+  if (value.length === 0 || value.length > 256) return false;
+  if (value.startsWith("/") || value.startsWith("\\") || value.startsWith("~")) return false;
+  if (value.includes("\\") || value.includes("\0") || value.includes(":")) return false;
+  const segments = value.split("/");
+  if (segments.length === 0) return false;
+  return segments.every(
+    (segment) =>
+      segment.length > 0 && segment !== "." && segment !== ".." && segment.trim() === segment,
+  );
+}
+
+/** Auth file payload captured only inside an encrypted archive with explicit full-session opt-in. */
+export const PortabilityExportedAuthFile = Schema.Struct({
+  relativePath: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(256),
+    Schema.makeFilter(isSafeRelativeAuthPath, {
+      expected: "a safe relative auth file path without traversal segments",
+    }),
+  ),
+  targetRoot: PortabilityAuthFileTargetRoot,
+  contentBase64: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(MAX_AUTH_FILE_BASE64_CHARS),
+    Schema.isPattern(BASE64_OR_URL_PATTERN),
+  ),
+  mode: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0o400, maximum: 0o777 }))),
+});
+export type PortabilityExportedAuthFile = typeof PortabilityExportedAuthFile.Type;
+
+/** Snapshot of a resolved vault secret; only stored inside an encrypted archive on explicit opt-in. */
+export const PortabilityExportedResolvedSecret = Schema.Struct({
+  reference: SecretReference,
+  targetField: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  envVarName: Schema.optionalKey(ProviderInstanceEnvironmentVariableName),
+  value: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+});
+export type PortabilityExportedResolvedSecret = typeof PortabilityExportedResolvedSecret.Type;
+
+/** Opt-in encrypted full-session bundle for login-free restore across devices. */
+export const PortabilityFullSessionBundle = Schema.Struct({
+  authFiles: Schema.optionalKey(
+    Schema.Array(PortabilityExportedAuthFile).check(
+      Schema.isMaxLength(T3_ACCOUNTS_MAX_AUTH_FILES_PER_ENTRY),
+    ),
+  ),
+  envVars: Schema.optionalKey(
+    Schema.Record(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+    ).check(Schema.isMaxProperties(16)),
+  ),
+  configFields: Schema.optionalKey(
+    Schema.Record(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+    ).check(Schema.isMaxProperties(16)),
+  ),
+  resolvedSecrets: Schema.optionalKey(
+    Schema.Array(PortabilityExportedResolvedSecret).check(Schema.isMaxLength(16)),
+  ),
+  rotatingSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  warnings: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(256))).pipe(
+    Schema.withDecodingDefault(Effect.sync(() => [])),
+  ),
+});
+export type PortabilityFullSessionBundle = typeof PortabilityFullSessionBundle.Type;
+
 /** Secret-bearing archive credential union; decrypted in server memory only, never in public schemas. */
 export const PortabilityExportedCredential = Schema.Union([
   Schema.Struct({
@@ -402,6 +491,7 @@ export const PortabilityArchiveEntry = Schema.Struct({
   secretReferences: Schema.optionalKey(
     Schema.Array(PortabilityExportedSecretReference).check(Schema.isMaxLength(16)),
   ),
+  sessionBundle: Schema.optionalKey(PortabilityFullSessionBundle),
   linkedAccountHint: Schema.optionalKey(PortabilityLinkedAccountHint),
   warmUpPreference: Schema.optionalKey(PortabilityWarmUpEntryPreference),
 });
@@ -431,6 +521,10 @@ export const PortabilityExportAccountSelection = Schema.Struct({
   includeSettings: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   includeCredential: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   includeSecretReferences: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  includeFullSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  includeResolvedVaultSecrets: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   includeWarmUpPreference: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   includeLinkedHint: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
@@ -443,6 +537,9 @@ export const PortabilityExportRequest = Schema.Struct({
   ),
   includeWarmUpPrompt: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   acknowledgePasswordLossWarning: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  acknowledgeRotatingSessionWarning: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
 });
@@ -463,6 +560,9 @@ export const PortabilityExportedEntrySummary = Schema.Struct({
   includedSettings: Schema.Boolean,
   includedCredential: Schema.Boolean,
   includedSecretReferencesCount: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  includedFullSessionFilesCount: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  includedAmbientEnvCount: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  includedResolvedSecretsCount: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   includedWarmUpPreference: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   includedLinkedHint: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   disposition: PortabilityDisposition,
@@ -565,6 +665,11 @@ export const PortabilityReviewEntry = Schema.Struct({
   suggestedDisplayName: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   identityHint: Schema.optionalKey(PortabilityIdentityHint),
   hasCredential: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  hasFullSessionBundle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  fullSessionFileCount: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  hasAmbientEnvVars: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  hasResolvedVaultSecrets: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  hasRotatingSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   hasWarmUpPreference: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   linkedAccountHint: Schema.optionalKey(PortabilityLinkedAccountHint),
   unavailableModels: Schema.Array(TrimmedNonEmptyString).pipe(

@@ -239,6 +239,8 @@ describe("providerPortability contracts", () => {
         includeSettings: true,
         includeCredential: false,
         includeSecretReferences: false,
+        includeFullSession: false,
+        includeResolvedVaultSecrets: false,
         includeWarmUpPreference: false,
         includeLinkedHint: false,
       });
@@ -248,6 +250,7 @@ describe("providerPortability contracts", () => {
       });
       expect(exportReq.includeWarmUpPrompt).toBe(false);
       expect(exportReq.acknowledgePasswordLossWarning).toBe(false);
+      expect(exportReq.acknowledgeRotatingSessionWarning).toBe(false);
 
       const warmUpPref = decodeWarmUpPreference({
         model: "gpt-5",

@@ -1006,6 +1006,8 @@ export type ExportAccountFieldOption =
   | "includeSettings"
   | "includeCredential"
   | "includeSecretReferences"
+  | "includeFullSession"
+  | "includeResolvedVaultSecrets"
   | "includeWarmUpPreference"
   | "includeLinkedHint";
 
@@ -1015,6 +1017,8 @@ export interface ExportAccountSelectionDraft {
   readonly includeSettings: boolean;
   readonly includeCredential: boolean;
   readonly includeSecretReferences: boolean;
+  readonly includeFullSession: boolean;
+  readonly includeResolvedVaultSecrets: boolean;
   readonly includeWarmUpPreference: boolean;
   readonly includeLinkedHint: boolean;
 }
@@ -1026,6 +1030,7 @@ export interface EnvironmentExportSelectionState {
   readonly accounts: Readonly<Record<string, ExportAccountSelectionDraft>>;
   readonly includeWarmUpPrompt: boolean;
   readonly acknowledgePasswordLossWarning: boolean;
+  readonly acknowledgeRotatingSessionWarning: boolean;
   readonly passwordDraft: Redacted.Redacted<string> | null;
   readonly lastInterruptionReason: PortabilityInterruptionReason | null;
 }
@@ -1042,6 +1047,7 @@ export function createEnvironmentExportSelectionState(
     accounts: {},
     includeWarmUpPrompt: false,
     acknowledgePasswordLossWarning: false,
+    acknowledgeRotatingSessionWarning: false,
     passwordDraft: null,
     lastInterruptionReason: null,
   };
@@ -1052,12 +1058,17 @@ function clampSelectionDraftToEligibility(
   eligibility: PortabilityAccountEligibility,
 ): ExportAccountSelectionDraft {
   const canLinkHint = eligibility.supportedExecutionModes.length > 0;
+  const canExportAnyCredential =
+    eligibility.canExportCredential === true || eligibility.canExportFullSession === true;
   return {
     instanceId: eligibility.instanceId,
     selected: draft.selected,
     includeSettings: eligibility.canExportConfig && draft.includeSettings,
-    includeCredential: eligibility.canExportCredential && draft.includeCredential,
+    includeCredential: canExportAnyCredential && draft.includeCredential,
     includeSecretReferences: eligibility.canExportSecretReference && draft.includeSecretReferences,
+    includeFullSession: eligibility.canExportFullSession === true && draft.includeFullSession,
+    includeResolvedVaultSecrets:
+      eligibility.canResolveVaultSecrets === true && draft.includeResolvedVaultSecrets,
     includeWarmUpPreference: eligibility.canIncludeWarmUp && draft.includeWarmUpPreference,
     includeLinkedHint: canLinkHint && draft.includeLinkedHint,
   };
@@ -1072,6 +1083,8 @@ function defaultSelectionDraftForEligibility(
     includeSettings: eligibility.canExportConfig,
     includeCredential: false,
     includeSecretReferences: false,
+    includeFullSession: false,
+    includeResolvedVaultSecrets: false,
     includeWarmUpPreference: false,
     includeLinkedHint: false,
   };
@@ -1108,6 +1121,11 @@ export type ExportSelectionAction =
     }
   | {
       readonly type: "set_password_loss_acknowledged";
+      readonly environmentId: EnvironmentId;
+      readonly acknowledged: boolean;
+    }
+  | {
+      readonly type: "set_rotating_session_acknowledged";
       readonly environmentId: EnvironmentId;
       readonly acknowledged: boolean;
     }
@@ -1192,6 +1210,8 @@ export function exportSelectionReducer(
       return { ...state, includeWarmUpPrompt: action.value };
     case "set_password_loss_acknowledged":
       return { ...state, acknowledgePasswordLossWarning: action.acknowledged };
+    case "set_rotating_session_acknowledged":
+      return { ...state, acknowledgeRotatingSessionWarning: action.acknowledged };
     case "set_password_draft":
       return {
         ...state,
@@ -1235,8 +1255,12 @@ export interface ExportSelectionSummary {
   readonly selectedCount: number;
   readonly includesAnyCredential: boolean;
   readonly includesAnySecretReference: boolean;
+  readonly includesAnyFullSession: boolean;
+  readonly includesAnyResolvedVaultSecrets: boolean;
   readonly requiresPasswordLossAcknowledgement: boolean;
   readonly passwordLossAcknowledgementSatisfied: boolean;
+  readonly requiresRotatingSessionAcknowledgement: boolean;
+  readonly rotatingSessionAcknowledgementSatisfied: boolean;
   readonly passwordLengthValid: boolean;
   readonly warnings: ReadonlyArray<ExportAccountWarning>;
   readonly blockingReasons: ReadonlyArray<string>;
@@ -1256,7 +1280,8 @@ export function deriveExportSelectionSummary(
     selectedAccounts.push(draft);
     const eligibility = state.eligibilityByInstanceId[instanceId];
     if (!eligibility) continue;
-    const credentialExcluded = !eligibility.canExportCredential;
+    const credentialExcluded =
+      !eligibility.canExportCredential && !eligibility.canExportFullSession;
     const singleOwnerHandoffAvailable =
       eligibility.disposition === "single_owner_handoff" ||
       eligibility.fallbackAlternatives.some((alt) => alt.kind === "single_owner_handoff");
@@ -1280,9 +1305,18 @@ export function deriveExportSelectionSummary(
 
   const includesAnyCredential = selectedAccounts.some((item) => item.includeCredential);
   const includesAnySecretReference = selectedAccounts.some((item) => item.includeSecretReferences);
-  const requiresPasswordLossAcknowledgement = includesAnyCredential;
+  const includesAnyFullSession = selectedAccounts.some((item) => item.includeFullSession);
+  const includesAnyResolvedVaultSecrets = selectedAccounts.some(
+    (item) => item.includeResolvedVaultSecrets,
+  );
+  const requiresPasswordLossAcknowledgement =
+    includesAnyCredential || includesAnyFullSession || includesAnyResolvedVaultSecrets;
   const passwordLossAcknowledgementSatisfied =
     !requiresPasswordLossAcknowledgement || state.acknowledgePasswordLossWarning;
+  const requiresRotatingSessionAcknowledgement =
+    includesAnyFullSession || includesAnyResolvedVaultSecrets;
+  const rotatingSessionAcknowledgementSatisfied =
+    !requiresRotatingSessionAcknowledgement || state.acknowledgeRotatingSessionWarning;
   const trimmedPasswordLength =
     state.passwordDraft === null ? 0 : Redacted.value(state.passwordDraft).trim().length;
   const passwordLengthValid =
@@ -1302,6 +1336,15 @@ export function deriveExportSelectionSummary(
       ),
     );
   }
+  if (requiresRotatingSessionAcknowledgement && !state.acknowledgeRotatingSessionWarning) {
+    blockingReasons.push(
+      resolve(
+        msg(
+          "Acknowledge the live login and rotating-session warning before exporting local auth files or resolved vault secrets.",
+        ),
+      ),
+    );
+  }
   if (selectedAccounts.length > 0 && !passwordLengthValid) {
     blockingReasons.push(
       resolve(
@@ -1316,8 +1359,12 @@ export function deriveExportSelectionSummary(
     selectedCount: selectedAccounts.length,
     includesAnyCredential,
     includesAnySecretReference,
+    includesAnyFullSession,
+    includesAnyResolvedVaultSecrets,
     requiresPasswordLossAcknowledgement,
     passwordLossAcknowledgementSatisfied,
+    requiresRotatingSessionAcknowledgement,
+    rotatingSessionAcknowledgementSatisfied,
     passwordLengthValid,
     warnings,
     blockingReasons,
@@ -1351,6 +1398,8 @@ export function buildPortabilityExportRequest(
       includeSettings: item.includeSettings,
       includeCredential: item.includeCredential,
       includeSecretReferences: item.includeSecretReferences,
+      includeFullSession: item.includeFullSession,
+      includeResolvedVaultSecrets: item.includeResolvedVaultSecrets,
       includeWarmUpPreference: item.includeWarmUpPreference,
       includeLinkedHint: item.includeLinkedHint,
     }),
@@ -1363,6 +1412,7 @@ export function buildPortabilityExportRequest(
     selections: [first, ...rest],
     includeWarmUpPrompt: state.includeWarmUpPrompt,
     acknowledgePasswordLossWarning: state.acknowledgePasswordLossWarning,
+    acknowledgeRotatingSessionWarning: state.acknowledgeRotatingSessionWarning,
   };
   return {
     ok: true,

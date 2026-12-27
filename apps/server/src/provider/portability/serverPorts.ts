@@ -43,6 +43,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -52,6 +53,7 @@ import * as NodeNet from "node:net";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { isTailscalePeerRequest } from "../../auth/utils.ts";
+import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
@@ -66,6 +68,7 @@ import * as ArchiveCodec from "./archiveCodec.ts";
 import * as AutomationPortabilityService from "./automationPortabilityService.ts";
 import * as CredentialPortability from "./credentialPortability.ts";
 import * as ExportService from "./exportService.ts";
+import * as FullSessionPortability from "./fullSessionPortability.ts";
 import * as ImportCommitService from "./importCommitService.ts";
 import * as ImportPlanner from "./importPlanner.ts";
 import * as LinkedAccountGrantService from "./linkedAccountGrantService.ts";
@@ -1183,14 +1186,53 @@ const layerPortabilityRpcFacadePorts = Layer.effect(
         },
       ),
       applyCommittedInstances: Effect.fn("PortabilityServerPorts.applyCommittedInstances")(
-        function* (environmentId, _nextInstances, actions) {
+        function* (environmentId, _nextInstances, actions, sessionBundlesByLocalId) {
           yield* assertLocalEnvironment(environmentId);
           const touchedIds: Array<ProviderInstanceId> = [];
+          const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+          const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+          const pathOpt = yield* Effect.serviceOption(Path.Path);
 
           for (const action of actions) {
             if (action.kind !== "create" && action.kind !== "replace") continue;
             const patch = yield* pendingPatches.consumePatch(action.driver, action.instanceId);
-            const mergedInstance = mergeRestoredInstanceConfig(action.mutation.instance, patch);
+            let mergedInstance = mergeRestoredInstanceConfig(action.mutation.instance, patch);
+            const sessionBundle = sessionBundlesByLocalId?.get(action.archiveLocalId);
+            if (sessionBundle !== undefined) {
+              if (
+                Option.isSome(serverConfigOpt) &&
+                Option.isSome(fsOpt) &&
+                Option.isSome(pathOpt)
+              ) {
+                const restored = yield* FullSessionPortability.restoreFullSessionBundle({
+                  stateDir: serverConfigOpt.value.stateDir,
+                  driver: action.driver,
+                  instanceId: action.instanceId,
+                  bundle: sessionBundle,
+                  existingConfig: mergedInstance.config,
+                  existingEnvironment: mergedInstance.environment,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fsOpt.value),
+                  Effect.provideService(Path.Path, pathOpt.value),
+                );
+                mergedInstance = {
+                  ...mergedInstance,
+                  config: {
+                    ...(isRecord(mergedInstance.config) ? mergedInstance.config : {}),
+                    ...restored.configPatch,
+                    ...(!action.disabledConfigOnly ? { enabled: true } : {}),
+                  },
+                  ...(restored.environment !== undefined
+                    ? { environment: restored.environment }
+                    : {}),
+                };
+              } else {
+                return yield* makePortabilityError(
+                  "storage",
+                  "Server storage services are unavailable to restore full-session auth files.",
+                );
+              }
+            }
             const mutation = {
               ...action.mutation,
               instance: mergedInstance,
