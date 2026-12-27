@@ -1381,59 +1381,57 @@ describe("PortabilityRpcFacade", () => {
           );
           assertExitPortabilityReason(localRunPostRevokeExit, "grant_revoked");
 
-          // New exports, reviews, grants, and local-host-auth are rejected with unsupported_mode
-          const disabledPayloads: ReadonlyArray<{
-            readonly method: string;
-            readonly input: unknown;
-          }> = [
-            {
-              method: PROVIDER_PORTABILITY_WS_METHODS.exportArchive,
-              input: {
-                selections: [{ instanceId: INSTANCE_CODEX_API, includeSettings: true }],
-                password: Redacted.make(SYNTHETIC_SECRETS.password),
-              },
-            },
-            {
-              method: PROVIDER_PORTABILITY_WS_METHODS.inspectArchive,
-              input: {
-                archiveBytesBase64: Buffer.from(downloaded.archiveBytes).toString("base64"),
-                password: Redacted.make(SYNTHETIC_SECRETS.password),
-              },
-            },
-            {
-              method: PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant,
-              input: {
-                hostEnvironmentId: ENV_HOST,
-                hostInstanceIds: [INSTANCE_HOST_CLAUDE],
-                requestedExecutionModes: ["host"],
-                requestedScopes: [AuthOrchestrationOperateScope],
-              },
-            },
-            {
-              method: PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun,
-              input: {
-                grantId,
-                hostEnvironmentId: ENV_HOST,
-                hostInstanceId: INSTANCE_HOST_CLAUDE,
-                bindingGeneration: 1,
-                threadId: THREAD_LOCAL,
-                driver: DRIVER_CLAUDE,
-                approvedModel: "claude-sonnet-4-6",
-              },
-            },
-          ];
-
-          for (const item of disabledPayloads) {
+          // All 14 RPCs and staged export downloads are rejected with unsupported_mode after disableAndInvalidate
+          for (const method of Object.values(PROVIDER_PORTABILITY_WS_METHODS)) {
             const exit = yield* Effect.exit(
               facade.dispatch({
-                method: item.method,
-                input: item.input,
+                method,
+                input:
+                  method === PROVIDER_PORTABILITY_WS_METHODS.exportArchive
+                    ? {
+                        selections: [{ instanceId: INSTANCE_CODEX_API, includeSettings: true }],
+                        password: Redacted.make(SYNTHETIC_SECRETS.password),
+                      }
+                    : method === PROVIDER_PORTABILITY_WS_METHODS.inspectArchive
+                      ? {
+                          archiveBytesBase64: Buffer.from(downloaded.archiveBytes).toString(
+                            "base64",
+                          ),
+                          password: Redacted.make(SYNTHETIC_SECRETS.password),
+                        }
+                      : method === PROVIDER_PORTABILITY_WS_METHODS.requestLinkedGrant
+                        ? {
+                            hostEnvironmentId: ENV_HOST,
+                            hostInstanceIds: [INSTANCE_HOST_CLAUDE],
+                            requestedExecutionModes: ["host"],
+                            requestedScopes: [AuthOrchestrationOperateScope],
+                          }
+                        : method === PROVIDER_PORTABILITY_WS_METHODS.authorizeLocalModelRun
+                          ? {
+                              grantId,
+                              hostEnvironmentId: ENV_HOST,
+                              hostInstanceId: INSTANCE_HOST_CLAUDE,
+                              bindingGeneration: 1,
+                              threadId: THREAD_LOCAL,
+                              driver: DRIVER_CLAUDE,
+                              approvedModel: "claude-sonnet-4-6",
+                            }
+                          : {},
                 caller: INTERACTIVE_CALLER,
                 transport: LOOPBACK_TRANSPORT,
               }),
             );
             assertExitPortabilityReason(exit, "unsupported_mode");
           }
+
+          const downloadPostDisableExit = yield* Effect.exit(
+            facade.consumeExportDownload({
+              operationId: exported.operationId,
+              sessionId: SESSION_USER,
+              transport: LOOPBACK_TRANSPORT,
+            }),
+          );
+          assertExitPortabilityReason(downloadPostDisableExit, "unsupported_mode");
 
           // Ordinary local provider accounts remain completely intact and runnable
           assert.deepStrictEqual(harness.state.getLocalInstances(), localBefore);
@@ -1478,6 +1476,7 @@ describe("PortabilityRpcFacade", () => {
         yield* Effect.gen(function* () {
           const facade = yield* PortabilityRpcFacade;
           const codec = yield* PortabilityArchiveCodec;
+          const reviewService = yield* PortabilityReviewService;
 
           // Protocol negotiation checks
           assert.isFalse(supportsPortabilityProtocol(undefined));
@@ -1491,7 +1490,9 @@ describe("PortabilityRpcFacade", () => {
           assert.isTrue(supportsPortabilityProtocol({ capabilities: ["providerPortability"] }));
           assert.isTrue(facade.supportsPortabilityProtocol(1));
 
-          // Older peer without portability protocol is refused gracefully
+          const localBeforeOldPeer = { ...harness.state.getLocalInstances() };
+
+          // Older peer without portability protocol is refused gracefully with zero state mutation
           for (const oldPeer of [0, "0.5.0", { orchestrationProtocolVersion: 2 }] as const) {
             const exit = yield* Effect.exit(
               facade.dispatch({
@@ -1504,6 +1505,7 @@ describe("PortabilityRpcFacade", () => {
             );
             assertExitPortabilityReason(exit, "unsupported_version");
           }
+          assert.deepStrictEqual(harness.state.getLocalInstances(), localBeforeOldPeer);
 
           // Encrypt an archive containing an inert linked account hint (no credential)
           const payload = yield* decodeArchivePayload({
@@ -1535,6 +1537,29 @@ describe("PortabilityRpcFacade", () => {
             options: { kdfProfile: FAST_KDF },
           });
 
+          // Unknown archive format version rejected via inspectArchive with zero active reviews or state mutation
+          const unknownArchiveVersion = new Uint8Array(encrypted.archiveBytes);
+          new DataView(
+            unknownArchiveVersion.buffer,
+            unknownArchiveVersion.byteOffset,
+            unknownArchiveVersion.byteLength,
+          ).setUint32(10, 99, false);
+          const unknownInspectExit = yield* Effect.exit(
+            facade.dispatch({
+              method: PROVIDER_PORTABILITY_WS_METHODS.inspectArchive,
+              input: {
+                archiveBytesBase64: Buffer.from(unknownArchiveVersion).toString("base64"),
+                password: Redacted.make(SYNTHETIC_SECRETS.password),
+              },
+              caller: INTERACTIVE_CALLER,
+              transport: LOOPBACK_TRANSPORT,
+              peerProtocolVersion: 1,
+            }),
+          );
+          assertExitPortabilityReason(unknownInspectExit, "unsupported_version");
+          assert.strictEqual(yield* reviewService.activeCount, 0);
+          assert.deepStrictEqual(harness.state.getLocalInstances(), localBeforeOldPeer);
+
           const review = decodeReviewStrict(
             yield* facade.dispatch({
               method: PROVIDER_PORTABILITY_WS_METHODS.inspectArchive,
@@ -1550,6 +1575,30 @@ describe("PortabilityRpcFacade", () => {
           assert.strictEqual(review.entries[0]?.compatibility, "linked_hint_only");
 
           const localBeforeCommit = { ...harness.state.getLocalInstances() };
+
+          // Unsupported peer protocol on commitImport fails before consuming the active review
+          const oldPeerCommitExit = yield* Effect.exit(
+            facade.dispatch({
+              method: PROVIDER_PORTABILITY_WS_METHODS.commitImport,
+              input: {
+                operationId: PortabilityOperationId.make("op-old-peer-commit"),
+                reviewId: review.reviewId,
+                expectedBinding: review.binding,
+                decisions: [
+                  {
+                    archiveLocalId: review.entries[0]!.archiveLocalId,
+                    resolution: "import_as_new",
+                  },
+                ],
+              },
+              caller: INTERACTIVE_CALLER,
+              transport: LOOPBACK_TRANSPORT,
+              peerProtocolVersion: "0.9.0",
+            }),
+          );
+          assertExitPortabilityReason(oldPeerCommitExit, "unsupported_version");
+          assert.strictEqual(yield* reviewService.activeCount, 1);
+          assert.deepStrictEqual(harness.state.getLocalInstances(), localBeforeCommit);
 
           const commitResult = decodeCommitResultStrict(
             yield* facade.dispatch({

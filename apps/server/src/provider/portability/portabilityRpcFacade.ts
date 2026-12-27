@@ -57,9 +57,11 @@ import {
   type PortabilityErrorReason,
   type PortabilityRedactedError,
 } from "@t3tools/contracts/providerPortability";
-import type {
-  PortabilityDriverDescriptor,
-  ProviderPortabilityValidationResult,
+import {
+  resolveDriverPortability,
+  resolveMethodPortability,
+  type PortabilityDriverDescriptor,
+  type ProviderPortabilityValidationResult,
 } from "@t3tools/provider-core/server/portability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -550,6 +552,45 @@ function resolveCommitDriver(
   };
 }
 
+function driverHasPassiveValidator(
+  driver: PortabilityDriverDescriptor<unknown, never>,
+  methodId: string | undefined,
+): boolean {
+  const resolvedDriver = resolveDriverPortability(driver);
+  const trimmedMethodId = methodId?.trim();
+  if (trimmedMethodId) {
+    let resolvedMethod = resolveMethodPortability(driver, trimmedMethodId);
+    if (
+      !resolvedMethod.declared &&
+      driver.driverKind === "codex" &&
+      trimmedMethodId.startsWith("chatgpt-profile:")
+    ) {
+      const normalized = resolveMethodPortability(driver, "chatgpt");
+      if (normalized.declared) {
+        resolvedMethod = normalized;
+      }
+    }
+    if (resolvedMethod.hooks.validatePassive !== undefined) {
+      return true;
+    }
+  }
+  return resolvedDriver.validatePassive !== undefined;
+}
+
+function buildTransientValidationConfig(
+  baseConfig: unknown,
+  archiveEntry: PortabilityArchiveEntry | undefined,
+): Record<string, unknown> {
+  const normalized = isPlainRecord(baseConfig) ? { ...baseConfig } : {};
+  if (archiveEntry?.credential?.kind === "reusable_secret") {
+    const apiKey = archiveEntry.credential.fields.apiKey;
+    if (typeof apiKey === "string" && apiKey.trim().length > 0 && normalized.apiKey === undefined) {
+      normalized.apiKey = apiKey;
+    }
+  }
+  return normalized;
+}
+
 function buildTransientValidationEnvironment(
   baseEnvironment: ProviderInstanceEnvironment | undefined,
   archiveEntry: PortabilityArchiveEntry | undefined,
@@ -946,15 +987,20 @@ const make = Effect.gen(function* () {
             environmentId,
             entries: commitEntries,
             redactValues: payloadRedactValues,
-            validate: (postStage) => {
+            validate: Effect.fn("PortabilityRpcFacade.validatePostStage")(function* (postStage) {
               const resolved = resolveCommitDriver(plannerDestination, postStage.driver);
+              if (!driverHasPassiveValidator(resolved.driver, postStage.authMethodId)) {
+                return {
+                  status: "valid",
+                } satisfies ProviderPortabilityValidationResult;
+              }
               const plannedAction = actionsByLocalId.get(postStage.archiveLocalId);
               const archiveEntry = entriesByLocalId.get(postStage.archiveLocalId);
               const hasExternalRef =
                 plannedAction !== undefined &&
                 (plannedAction.kind === "create" || plannedAction.kind === "replace") &&
                 plannedAction.approvedVaultReferences.length > 0;
-              return passiveVerifier
+              return yield* passiveVerifier
                 .verifyRestoredAccount({
                   archiveLocalId: postStage.archiveLocalId,
                   driver: resolved.driver,
@@ -967,7 +1013,10 @@ const make = Effect.gen(function* () {
                   (plannedAction.kind === "create" || plannedAction.kind === "replace")
                     ? {
                         displayName: plannedAction.displayName,
-                        config: plannedAction.instance.config ?? {},
+                        config: buildTransientValidationConfig(
+                          plannedAction.instance.config,
+                          archiveEntry,
+                        ),
                         environment: buildTransientValidationEnvironment(
                           plannedAction.instance.environment,
                           archiveEntry,
@@ -982,7 +1031,7 @@ const make = Effect.gen(function* () {
                   redactValues: payloadRedactValues,
                 })
                 .pipe(Effect.map(outcomeToValidationResult));
-            },
+            }),
           })
         : {
             operationId: input.operationId,
@@ -1061,6 +1110,18 @@ const make = Effect.gen(function* () {
           });
           finalOutcomes.push(verifiedOutcome);
           continue;
+        }
+
+        if (action.requiresCredentialApply && !action.disabledConfigOnly) {
+          const resolved = resolveCommitDriver(plannerDestination, action.driver);
+          const archiveEntry = entriesByLocalId.get(action.archiveLocalId);
+          if (!driverHasPassiveValidator(resolved.driver, archiveEntry?.authMethodId)) {
+            finalOutcomes.push({
+              ...rawOutcome,
+              verificationStatus: "unverified",
+            });
+            continue;
+          }
         }
       }
 
