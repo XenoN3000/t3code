@@ -235,7 +235,7 @@ export function LinkedProviderAccountsSection({
       title={gt`Linked accounts & host grants`}
       description={gt`Link provider accounts from another connected environment without copying credentials onto ${{ environment: environmentLabel }}.`}
       headerAction={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="xs"
             variant="ghost"
