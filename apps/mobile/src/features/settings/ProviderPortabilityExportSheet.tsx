@@ -224,7 +224,9 @@ export function ProviderPortabilityExportSheet(props: {
           password.length < T3_ACCOUNTS_MIN_PASSWORD_LENGTH ||
           password.length > T3_ACCOUNTS_MAX_PASSWORD_LENGTH ||
           password !== confirmPassword ||
-          !selectionState.acknowledgePasswordLossWarning,
+          !selectionState.acknowledgePasswordLossWarning ||
+          (summary.requiresRotatingSessionAcknowledgement &&
+            !selectionState.acknowledgeRotatingSessionWarning),
         onPress: () => void handleExport(),
       }}
     >
@@ -328,10 +330,24 @@ export function ProviderPortabilityExportSheet(props: {
                     />
                     <ListToggleRow
                       label={gt`Include credentials`}
-                      value={draft.includeCredential}
-                      disabled={!account.canExportCredential || submitting}
+                      value={draft.includeCredential || draft.includeFullSession}
+                      disabled={
+                        (!account.canExportCredential && !account.canExportFullSession) ||
+                        submitting
+                      }
+                      onValueChange={(value) => {
+                        toggleOption(account.instanceId, "includeCredential", value);
+                        if (!account.canExportCredential && account.canExportFullSession) {
+                          toggleOption(account.instanceId, "includeFullSession", value);
+                        }
+                      }}
+                    />
+                    <ListToggleRow
+                      label={gt`Include local login files & env keys`}
+                      value={draft.includeFullSession}
+                      disabled={!account.canExportFullSession || submitting}
                       onValueChange={(value) =>
-                        toggleOption(account.instanceId, "includeCredential", value)
+                        toggleOption(account.instanceId, "includeFullSession", value)
                       }
                     />
                     <ListToggleRow
@@ -340,6 +356,14 @@ export function ProviderPortabilityExportSheet(props: {
                       disabled={!account.canExportSecretReference || submitting}
                       onValueChange={(value) =>
                         toggleOption(account.instanceId, "includeSecretReferences", value)
+                      }
+                    />
+                    <ListToggleRow
+                      label={gt`Snapshot vault secret values`}
+                      value={draft.includeResolvedVaultSecrets}
+                      disabled={!account.canResolveVaultSecrets || submitting}
+                      onValueChange={(value) =>
+                        toggleOption(account.instanceId, "includeResolvedVaultSecrets", value)
                       }
                     />
                     <ListToggleRow
@@ -409,6 +433,20 @@ export function ProviderPortabilityExportSheet(props: {
               })
             }
           />
+          {summary.requiresRotatingSessionAcknowledgement ? (
+            <ListToggleRow
+              label={gt`I understand live logins may sign out another online device`}
+              value={selectionState.acknowledgeRotatingSessionWarning}
+              disabled={submitting}
+              onValueChange={(acknowledged) =>
+                dispatch({
+                  type: "set_rotating_session_acknowledged",
+                  environmentId: environment.environmentId,
+                  acknowledged,
+                })
+              }
+            />
+          ) : null}
         </ListSection>
       </SheetFormScrollView>
     </Sheet>

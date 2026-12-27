@@ -56,11 +56,15 @@ import {
   type ProviderPortabilityValidationResult,
   type ResolvedProviderPortabilityMethod,
 } from "@t3tools/provider-core/server/portability";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -80,6 +84,11 @@ import {
   redactPortabilityError,
   sanitizePortabilityErrorMessage,
 } from "./credentialPortability.ts";
+import {
+  captureFullSessionBundle,
+  collectInstanceSecretReferences,
+  getFullSessionEligibility,
+} from "./fullSessionPortability.ts";
 
 const decodeEligibilityListStrict = decodePortabilityPublicStrict(PortabilityEligibilityListResult);
 const decodeExportStatusStrict = decodePortabilityPublicStrict(PortabilityExportStatusResult);
@@ -734,10 +743,24 @@ const make = Effect.gen(function* () {
           installed,
         });
 
-        if (built.identityHint === undefined && identityHint !== undefined) {
-          return { ...built, identityHint };
-        }
-        return built;
+        const fullSessionInfo = getFullSessionEligibility(account.driver);
+        const secretRefs = collectInstanceSecretReferences({
+          config: account.config,
+          environment: account.environment,
+        });
+        const enriched = {
+          ...built,
+          ...(built.identityHint === undefined && identityHint !== undefined
+            ? { identityHint }
+            : {}),
+          canExportFullSession: fullSessionInfo.canExportFullSession,
+          canResolveVaultSecrets: built.hasVaultReference || secretRefs.length > 0,
+          fullSessionRequiresRotatingWarning: fullSessionInfo.fullSessionRequiresRotatingWarning,
+          ...(fullSessionInfo.fullSessionNote !== undefined
+            ? { fullSessionNote: fullSessionInfo.fullSessionNote }
+            : {}),
+        };
+        return enriched;
       }),
     );
 
@@ -766,8 +789,18 @@ const make = Effect.gen(function* () {
     const request = yield* validateAndNormalizeSecretRequest(rawRequest);
     const rawPassword = Redacted.value(request.password);
 
+    const wantsFullSession = request.selections.some((selection) => selection.includeFullSession);
+    const wantsResolvedVault = request.selections.some(
+      (selection) => selection.includeResolvedVaultSecrets,
+    );
+
     if (
-      request.selections.some((selection) => selection.includeCredential) &&
+      request.selections.some(
+        (selection) =>
+          selection.includeCredential ||
+          selection.includeFullSession ||
+          selection.includeResolvedVaultSecrets,
+      ) &&
       request.acknowledgePasswordLossWarning !== true
     ) {
       return yield* makePortabilityError(
@@ -776,7 +809,23 @@ const make = Effect.gen(function* () {
       );
     }
 
-    yield* verifyExportAuthorization(request, options.authorization);
+    if (
+      (wantsFullSession || wantsResolvedVault) &&
+      request.acknowledgeRotatingSessionWarning !== true
+    ) {
+      return yield* makePortabilityError(
+        "unauthorized",
+        "Exporting local login sessions or resolved vault secrets requires acknowledging the rotating-session warning.",
+      );
+    }
+
+    const authDecision = yield* verifyExportAuthorization(request, options.authorization);
+    if (authDecision.isAutomatedCaller && (wantsFullSession || wantsResolvedVault)) {
+      return yield* makePortabilityError(
+        "unauthorized",
+        "Automated callers cannot export local login sessions or resolved vault secret values.",
+      );
+    }
 
     const instancesById = new Map<ProviderInstanceId, PortabilityAccountInstanceRecord>();
     for (const instance of options.instances) {
@@ -887,7 +936,7 @@ const make = Effect.gen(function* () {
         resolvedMethod.credentialExportable &&
         validationAllowsCredentialExport(validation);
 
-      if (selection.includeCredential && !canExtractCredential) {
+      if (selection.includeCredential && !canExtractCredential && !selection.includeFullSession) {
         const excludedReasons = buildCredentialExcludedReasons(resolvedMethod, validation);
         for (const reason of excludedReasons) {
           entryWarnings.push(reason);
@@ -896,7 +945,9 @@ const make = Effect.gen(function* () {
       }
 
       const extracted =
-        canExtractCredential || selection.includeSecretReferences
+        canExtractCredential ||
+        selection.includeSecretReferences ||
+        selection.includeResolvedVaultSecrets
           ? yield* credentialPortability
               .extractInstanceCredentials({
                 driver,
@@ -904,7 +955,8 @@ const make = Effect.gen(function* () {
                 instance: projectableInstance,
                 methodId: resolvedMethod?.methodId ?? authMethodId ?? "",
                 includeCredential: canExtractCredential,
-                includeSecretReferences: selection.includeSecretReferences,
+                includeSecretReferences:
+                  selection.includeSecretReferences || selection.includeResolvedVaultSecrets,
               })
               .pipe(
                 Effect.mapError((err) =>
@@ -920,7 +972,57 @@ const make = Effect.gen(function* () {
           ? extracted.credential
           : undefined;
 
-      if (selection.includeCredential && canExtractCredential && reusableCredential === undefined) {
+      let sessionBundle: PortabilityArchiveEntry["sessionBundle"];
+      if (selection.includeFullSession || selection.includeResolvedVaultSecrets) {
+        const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+        const pathOpt = yield* Effect.serviceOption(Path.Path);
+        const hostEnvOpt = yield* Effect.serviceOption(HostProcess.Environment);
+        const homeDirOpt = yield* Effect.serviceOption(HostProcess.HomeDirectory);
+        if (Option.isSome(fsOpt) && Option.isSome(pathOpt)) {
+          const captured = yield* captureFullSessionBundle({
+            driver: account.driver,
+            instanceId: account.instanceId,
+            config: account.config,
+            environment: account.environment,
+            includeFullSession: selection.includeFullSession,
+            includeResolvedVaultSecrets: selection.includeResolvedVaultSecrets,
+            secretReferences: extracted.secretReferences,
+            hostEnv: Option.getOrElse(hostEnvOpt, () => ({})),
+            homeDir: Option.getOrElse(homeDirOpt, () => ""),
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fsOpt.value),
+            Effect.provideService(Path.Path, pathOpt.value),
+          );
+          sessionBundle = captured.bundle;
+          for (const warningText of captured.warnings) {
+            const detail: PortabilityReasonDetail = {
+              code:
+                captured.bundle?.rotatingSession === true
+                  ? "full_session_rotating_warning"
+                  : "full_session_files_included",
+              message: warningText.slice(0, 512),
+              severity: captured.bundle?.rotatingSession === true ? "warning" : "info",
+            };
+            entryWarnings.push(detail);
+            appendTopWarning(detail);
+          }
+        } else {
+          const missingFsWarning: PortabilityReasonDetail = {
+            code: "os_keychain_not_portable",
+            message: "Local auth file capture is unavailable in this runtime.",
+            severity: "warning",
+          };
+          entryWarnings.push(missingFsWarning);
+          appendTopWarning(missingFsWarning);
+        }
+      }
+
+      if (
+        selection.includeCredential &&
+        canExtractCredential &&
+        reusableCredential === undefined &&
+        sessionBundle === undefined
+      ) {
         const missingWarning: PortabilityReasonDetail = {
           code: "ambient_credential_excluded",
           message:
@@ -1001,6 +1103,7 @@ const make = Effect.gen(function* () {
         identityHint !== undefined &&
         (selection.includeSettings ||
           reusableCredential !== undefined ||
+          sessionBundle !== undefined ||
           selection.includeLinkedHint);
 
       const entry: PortabilityArchiveEntry = {
@@ -1009,7 +1112,7 @@ const make = Effect.gen(function* () {
         sourceInstanceIdHint: account.instanceId,
         ...(authMethodId !== undefined ? { authMethodId } : {}),
         credentialOwner: resolveCredentialOwnerForArchive({
-          hasReusableCredential: reusableCredential !== undefined,
+          hasReusableCredential: reusableCredential !== undefined || sessionBundle !== undefined,
           hasSecretReferences: secretReferences !== undefined,
           resolvedMethod,
         }),
@@ -1017,6 +1120,7 @@ const make = Effect.gen(function* () {
         ...(includeIdentity ? { identityHint } : {}),
         ...(reusableCredential !== undefined ? { credential: reusableCredential } : {}),
         ...(secretReferences !== undefined ? { secretReferences } : {}),
+        ...(sessionBundle !== undefined ? { sessionBundle } : {}),
         ...(linkedAccountHint !== undefined ? { linkedAccountHint } : {}),
         ...(warmUpPreference !== undefined ? { warmUpPreference } : {}),
       };
@@ -1028,8 +1132,13 @@ const make = Effect.gen(function* () {
         driver: account.driver,
         displayName: eligibility.displayName,
         includedSettings: selection.includeSettings,
-        includedCredential: reusableCredential !== undefined,
+        includedCredential: reusableCredential !== undefined || sessionBundle !== undefined,
         includedSecretReferencesCount: secretReferences?.length ?? 0,
+        includedFullSessionFilesCount: sessionBundle?.authFiles?.length ?? 0,
+        includedAmbientEnvCount:
+          Object.keys(sessionBundle?.envVars ?? {}).length +
+          Object.keys(sessionBundle?.configFields ?? {}).length,
+        includedResolvedSecretsCount: sessionBundle?.resolvedSecrets?.length ?? 0,
         includedWarmUpPreference: warmUpPreference !== undefined,
         includedLinkedHint: linkedAccountHint !== undefined,
         disposition: eligibility.disposition,

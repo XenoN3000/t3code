@@ -136,6 +136,7 @@ function ProviderExportDialogBody({
   const passwordId = useId();
   const confirmPasswordId = useId();
   const ackId = useId();
+  const rotatingAckId = useId();
   const warmUpPromptId = useId();
 
   const loadEligibility = useStableCallback(async () => {
@@ -506,9 +507,12 @@ function ProviderExportDialogBody({
                         <FieldOptionCheckbox
                           id={`${accountCheckboxId}-cred`}
                           label={gt`Credentials`}
-                          checked={draft.includeCredential}
-                          disabled={isBusy || !eligibility.canExportCredential}
-                          onCheckedChange={(value) =>
+                          checked={draft.includeCredential || draft.includeFullSession}
+                          disabled={
+                            isBusy ||
+                            (!eligibility.canExportCredential && !eligibility.canExportFullSession)
+                          }
+                          onCheckedChange={(value) => {
                             dispatchPortabilityWorkflow({
                               scope: "export",
                               action: {
@@ -516,6 +520,39 @@ function ProviderExportDialogBody({
                                 environmentId,
                                 instanceId,
                                 option: "includeCredential",
+                                value,
+                              },
+                            });
+                            if (
+                              !eligibility.canExportCredential &&
+                              eligibility.canExportFullSession
+                            ) {
+                              dispatchPortabilityWorkflow({
+                                scope: "export",
+                                action: {
+                                  type: "set_account_option",
+                                  environmentId,
+                                  instanceId,
+                                  option: "includeFullSession",
+                                  value,
+                                },
+                              });
+                            }
+                          }}
+                        />
+                        <FieldOptionCheckbox
+                          id={`${accountCheckboxId}-full-session`}
+                          label={gt`Local login files & env keys`}
+                          checked={draft.includeFullSession}
+                          disabled={isBusy || !eligibility.canExportFullSession}
+                          onCheckedChange={(value) =>
+                            dispatchPortabilityWorkflow({
+                              scope: "export",
+                              action: {
+                                type: "set_account_option",
+                                environmentId,
+                                instanceId,
+                                option: "includeFullSession",
                                 value,
                               },
                             })
@@ -534,6 +571,24 @@ function ProviderExportDialogBody({
                                 environmentId,
                                 instanceId,
                                 option: "includeSecretReferences",
+                                value,
+                              },
+                            })
+                          }
+                        />
+                        <FieldOptionCheckbox
+                          id={`${accountCheckboxId}-vault-resolved`}
+                          label={gt`Snapshot vault secret values`}
+                          checked={draft.includeResolvedVaultSecrets}
+                          disabled={isBusy || !eligibility.canResolveVaultSecrets}
+                          onCheckedChange={(value) =>
+                            dispatchPortabilityWorkflow({
+                              scope: "export",
+                              action: {
+                                type: "set_account_option",
+                                environmentId,
+                                instanceId,
+                                option: "includeResolvedVaultSecrets",
                                 value,
                               },
                             })
@@ -575,6 +630,19 @@ function ProviderExportDialogBody({
                             })
                           }
                         />
+                        {eligibility.fullSessionNote ? (
+                          <p className="text-2xs text-muted-foreground sm:col-span-2">
+                            {eligibility.fullSessionNote}
+                          </p>
+                        ) : null}
+                        {!eligibility.canResolveVaultSecrets && !eligibility.canIncludeWarmUp ? (
+                          <p className="text-2xs text-muted-foreground sm:col-span-2">
+                            <T>
+                              Vault snapshots and warm-up options are disabled when this account has
+                              none configured.
+                            </T>
+                          </p>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -660,6 +728,36 @@ function ProviderExportDialogBody({
                 <T>
                   I understand that encrypted archives cannot be recovered if I forget this
                   password.
+                </T>
+              </span>
+            </label>
+          ) : null}
+
+          {summary.requiresRotatingSessionAcknowledgement ? (
+            <label
+              htmlFor={rotatingAckId}
+              className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-muted/40 p-2.5 text-xs"
+            >
+              <Checkbox
+                id={rotatingAckId}
+                checked={exportState.acknowledgeRotatingSessionWarning}
+                disabled={isBusy}
+                onCheckedChange={(checked) =>
+                  dispatchPortabilityWorkflow({
+                    scope: "export",
+                    action: {
+                      type: "set_rotating_session_acknowledged",
+                      environmentId,
+                      acknowledged: Boolean(checked),
+                    },
+                  })
+                }
+              />
+              <span className="text-muted-foreground">
+                <T>
+                  I understand this backup contains live login files, ambient API keys, or resolved
+                  vault secrets, and rotating OAuth sessions may sign out the other device if both
+                  stay online at once.
                 </T>
               </span>
             </label>

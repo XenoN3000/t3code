@@ -165,6 +165,13 @@ and [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **No onward delegation.** Linked account grants are bound to the environment hosting the provider
   account (`allowOnwardDelegation: false`), and every use intersects caller, host-policy, peer, and
   grant scopes.
+- **Explicit interactive opt-in for full-session backups.** By default, `.t3accounts` exports stay
+  limited to reusable instance-scoped credentials. When an interactive user explicitly enables
+  `includeFullSession` or `includeResolvedVaultSecrets` and acknowledges both password-loss and
+  rotating-session warnings, the server captures allowlisted regular auth files (never symlinks),
+  allowlisted ambient API keys, and/or resolved vault values inside the same encrypted archive, and
+  restores auth files strictly inside `<stateDir>/portability-homes/<driver>/<instanceId>/` with
+  `0700`/`0600` permissions. Automated callers are rejected from requesting either option.
 
 ### Desktop frontend selection
 

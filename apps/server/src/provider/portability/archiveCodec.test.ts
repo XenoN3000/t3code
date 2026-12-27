@@ -606,7 +606,7 @@ describe("PortabilityArchiveCodec", () => {
 
         // 5. Oversized single entry on encrypt rejected before scrypt
         const hugeFields: Record<string, string> = {};
-        for (let i = 0; i < 18; i += 1) {
+        for (let i = 0; i < 40; i += 1) {
           hugeFields[`field_${i}`] = "a".repeat(15_000);
         }
         const oversizedEntryPayload = {

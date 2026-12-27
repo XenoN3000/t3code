@@ -534,7 +534,58 @@ function analyzeArchiveEntry(input: {
   }
 
   const hasCredential = entry.credential?.kind === "reusable_secret";
+  const sessionBundle = entry.sessionBundle;
+  const fullSessionFileCount = sessionBundle?.authFiles?.length ?? 0;
+  const hasAmbientEnvVars =
+    Object.keys(sessionBundle?.envVars ?? {}).length > 0 ||
+    Object.keys(sessionBundle?.configFields ?? {}).length > 0;
+  const hasResolvedVaultSecrets = (sessionBundle?.resolvedSecrets?.length ?? 0) > 0;
+  const hasFullSessionBundle =
+    fullSessionFileCount > 0 || hasAmbientEnvVars || hasResolvedVaultSecrets;
+  const hasRotatingSession = sessionBundle?.rotatingSession === true;
   const hasWarmUpPreference = entry.warmUpPreference !== undefined;
+
+  const resolvedVaultReviewItems = hasResolvedVaultSecrets
+    ? (() => {
+        const resolvedSet = new Set(
+          (sessionBundle?.resolvedSecrets ?? []).map(
+            (secret) => `${secret.reference.provider}\0${secret.reference.reference}`,
+          ),
+        );
+        return vaultReviewItems.map((item) =>
+          resolvedSet.has(`${item.secretProvider}\0${item.referencePath}`)
+            ? { ...item, requiresExplicitBinding: false }
+            : item,
+        );
+      })()
+    : vaultReviewItems;
+
+  if (hasResolvedVaultSecrets) {
+    reasons.push({
+      code: "resolved_vault_secret_included",
+      message:
+        "Backup includes resolved vault secret snapshot(s); destination can use them without the secret manager.",
+      severity: "info",
+    });
+  }
+  if (hasFullSessionBundle) {
+    reasons.push({
+      code: "full_session_files_included",
+      message:
+        fullSessionFileCount > 0
+          ? `Backup includes ${fullSessionFileCount} local auth file(s) restored into an isolated provider folder.`
+          : "Backup includes opt-in credentials/env values restored onto this provider instance.",
+      severity: "info",
+    });
+  }
+  if (hasRotatingSession) {
+    reasons.push({
+      code: "full_session_rotating_warning",
+      message:
+        "Backup contains a rotating OAuth session. Running both devices online simultaneously may sign one device out.",
+      severity: "warning",
+    });
+  }
 
   if (
     input.sourceOs !== undefined &&
@@ -686,7 +737,10 @@ function analyzeArchiveEntry(input: {
       }
     }
 
-    if (hasCredential && resolvedMethod?.declared && resolvedMethod.credentialExportable) {
+    if (
+      hasFullSessionBundle ||
+      (hasCredential && resolvedMethod?.declared && resolvedMethod.credentialExportable)
+    ) {
       disposition = "independent_reusable";
     } else if (hasCredential && resolvedMethod?.declared && !resolvedMethod.credentialExportable) {
       disposition = resolvedMethod.disposition;
@@ -708,7 +762,7 @@ function analyzeArchiveEntry(input: {
 
     if (conflictStatus === "verified_identity_mismatch") {
       compatibility = "incompatible_identity";
-    } else if (entry.linkedAccountHint !== undefined && !hasCredential) {
+    } else if (entry.linkedAccountHint !== undefined && !hasCredential && !hasFullSessionBundle) {
       compatibility = "linked_hint_only";
       reasons.push({
         code: "local_execution_unsupported",
@@ -732,7 +786,7 @@ function analyzeArchiveEntry(input: {
     } else if (
       endpointReviewItems.length > 0 ||
       vaultReviewItems.length > 0 ||
-      (!hasCredential && disposition !== "config_only") ||
+      (!hasCredential && !hasFullSessionBundle && disposition !== "config_only") ||
       (input.sourceOs !== undefined &&
         input.sourceOs !== "unknown" &&
         input.destinationOs !== "unknown" &&
@@ -797,14 +851,19 @@ function analyzeArchiveEntry(input: {
     ...(suggestedNewInstanceId !== undefined ? { suggestedNewInstanceId } : {}),
     ...(suggestedDisplayName !== undefined ? { suggestedDisplayName } : {}),
     ...(entry.identityHint !== undefined ? { identityHint: entry.identityHint } : {}),
-    hasCredential,
+    hasCredential: hasCredential || hasFullSessionBundle,
+    hasFullSessionBundle,
+    fullSessionFileCount: decodeNonNegativeInt(fullSessionFileCount),
+    hasAmbientEnvVars,
+    hasResolvedVaultSecrets,
+    hasRotatingSession,
     hasWarmUpPreference,
     ...(entry.linkedAccountHint !== undefined
       ? { linkedAccountHint: entry.linkedAccountHint }
       : {}),
     unavailableModels,
     endpointReviewItems,
-    vaultReviewItems,
+    vaultReviewItems: resolvedVaultReviewItems,
     reasons,
     fallbackAlternatives: fallbacks,
   };

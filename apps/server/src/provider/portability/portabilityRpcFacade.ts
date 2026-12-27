@@ -268,6 +268,10 @@ export class PortabilityRpcFacadePorts extends Context.Service<
       environmentId: EnvironmentId,
       nextInstances: ProviderInstanceConfigMap,
       actions: ReadonlyArray<PlannedImportAction>,
+      sessionBundlesByLocalId?: ReadonlyMap<
+        string,
+        NonNullable<PortabilityArchivePayload["entries"][number]["sessionBundle"]>
+      >,
     ) => Effect.Effect<void, PortabilityError>;
     readonly getWarmUpStore: (
       environmentId: EnvironmentId,
@@ -451,10 +455,22 @@ function extractRawPasswordRedactValues(input: unknown): Array<string> {
 function collectPayloadRedactValues(payload: PortabilityArchivePayload): Array<string> {
   const values: Array<string> = [];
   for (const entry of payload.entries) {
-    if (entry.credential?.kind !== "reusable_secret") continue;
-    for (const fieldValue of Object.values(entry.credential.fields)) {
-      if (fieldValue.trim().length >= 3) {
-        values.push(fieldValue);
+    if (entry.credential?.kind === "reusable_secret") {
+      for (const fieldValue of Object.values(entry.credential.fields)) {
+        if (fieldValue.trim().length >= 3) {
+          values.push(fieldValue);
+        }
+      }
+    }
+    if (entry.sessionBundle !== undefined) {
+      for (const fieldValue of Object.values(entry.sessionBundle.envVars ?? {})) {
+        if (fieldValue.trim().length >= 3) values.push(fieldValue);
+      }
+      for (const fieldValue of Object.values(entry.sessionBundle.configFields ?? {})) {
+        if (fieldValue.trim().length >= 3) values.push(fieldValue);
+      }
+      for (const secret of entry.sessionBundle.resolvedSecrets ?? []) {
+        if (secret.value.trim().length >= 3) values.push(secret.value);
       }
     }
   }
@@ -1133,7 +1149,21 @@ const make = Effect.gen(function* () {
         plannerDestination.instances,
         committedActionsToApply,
       );
-      yield* ports.applyCommittedInstances(environmentId, nextInstances, committedActionsToApply);
+      const sessionBundlesByLocalId = new Map<
+        string,
+        NonNullable<PortabilityArchivePayload["entries"][number]["sessionBundle"]>
+      >();
+      for (const entry of payload.entries) {
+        if (entry.sessionBundle !== undefined) {
+          sessionBundlesByLocalId.set(entry.archiveLocalId, entry.sessionBundle);
+        }
+      }
+      yield* ports.applyCommittedInstances(
+        environmentId,
+        nextInstances,
+        committedActionsToApply,
+        sessionBundlesByLocalId.size > 0 ? sessionBundlesByLocalId : undefined,
+      );
     }
 
     const warmUpStore = yield* ports.getWarmUpStore(environmentId);

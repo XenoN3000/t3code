@@ -981,7 +981,9 @@ function planSingleEntryWithContext(
   }
 
   const linkedHintOnly =
-    entry.linkedAccountHint !== undefined && entry.credential?.kind !== "reusable_secret";
+    entry.linkedAccountHint !== undefined &&
+    entry.credential?.kind !== "reusable_secret" &&
+    entry.sessionBundle === undefined;
 
   const schemaSecretFields = extractSchemaSecretFields(
     destDriver.driver.configSchema as Schema.Codec<unknown, unknown> | undefined,
